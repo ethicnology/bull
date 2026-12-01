@@ -752,12 +752,34 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
 
   /// Deletes the recorded incarnation of each owed cleanup, or of [only]'s.
   /// A generation already gone, deleted or superseded, counts as done.
+  ///
+  /// At start a cleanup that fails, or a record that cannot be read, is
+  /// logged and left for the next start: it never blocks the other wallets.
+  /// Before an import of [only] its failure refuses that import, which must
+  /// not adopt the removed incarnation.
   Future<void> _replayCleanups({WalletKey? only}) async {
     final cleanups = _cleanups;
     if (cleanups == null) return;
-    for (final cleanup in _value(await cleanups.pending())) {
+    final List<NativeCleanup> owed;
+    switch (await cleanups.pending()) {
+      case Ok(:final value):
+        owed = value;
+      case Err(:final failure):
+        if (only != null) throw WalletSnapshotException(failure);
+        log.warning('Native cleanup replay deferred reason=records');
+        return;
+    }
+    for (final cleanup in owed) {
       if (only != null && cleanup.key != only) continue;
-      await _cleanUp(cleanup);
+      if (only != null) {
+        await _cleanUp(cleanup);
+        continue;
+      }
+      try {
+        await _cleanUp(cleanup);
+      } on Exception {
+        log.warning('Native cleanup deferred network=${cleanup.key.network}');
+      }
     }
   }
 
