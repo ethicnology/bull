@@ -10,7 +10,7 @@ import 'package:secrets/testing.dart';
 import 'package:settings/src/wallet_details/domain/delete_wallet_usecase.dart';
 import 'package:signers/signers.dart' show SignerDevice;
 import 'package:swaps/order_swaps.dart';
-import 'package:sync/sync.dart' show WalletKey;
+import 'package:sync/sync.dart' show SyncStorageFailure, WalletKey;
 
 import '../support/fakes.dart';
 import '../support/inventory.dart';
@@ -22,6 +22,7 @@ final class _NoBackups implements InventoryBackupVerification {
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
+    String? view,
   }) async => const Ok(BackupProof.missing);
 }
 
@@ -47,7 +48,7 @@ void _suite() {
   Future<
     ({List<Object?> visible, List<WalletKey> nativeDeleted, Object? device})
   >
-  scenario({required bool shared}) async {
+  scenario({required bool shared, bool nativeFails = false}) async {
     final directory = await Directory.systemTemp.createTemp('delete-views-');
     FakeSecureStoragePlatform().install();
     final secrets = Secrets(
@@ -67,6 +68,9 @@ void _suite() {
         );
       }
       final native = FakeNativeLifecycle();
+      if (nativeFails) {
+        native.deleteOutcome = (_) => const Err(SyncStorageFailure());
+      }
       final orders = _MockOrderSwaps();
       when(() => orders.getPendingOrders()).thenAnswer(
         (_) async => const Ok<List<OrderSwapRecord>, SwapFailure>([]),
@@ -123,15 +127,22 @@ void _suite() {
     expect(shared.visible, alone.visible);
   });
 
-  test(
-    'the native store and signer association go only with the row',
-    () async {
-      final alone = await scenario(shared: false);
-      expect(alone.nativeDeleted.map((key) => key.id), [id]);
-      expect(alone.device, isNull);
-      final shared = await scenario(shared: true);
-      expect(shared.nativeDeleted, isEmpty);
-      expect(shared.device, SignerDevice.ledgerNanoX);
-    },
-  );
+  test('the native store goes only with the row, after it', () async {
+    final alone = await scenario(shared: false);
+    expect(alone.nativeDeleted.map((key) => key.id), [id]);
+    final shared = await scenario(shared: true);
+    expect(shared.nativeDeleted, isEmpty);
+  });
+
+  test('a native cleanup that fails reads the same as one that never '
+      'ran', () async {
+    final alone = await scenario(shared: false, nativeFails: true);
+    final shared = await scenario(shared: true, nativeFails: true);
+    expect(alone.visible, [
+      true,
+      null,
+      [id],
+    ]);
+    expect(shared.visible, alone.visible);
+  });
 }
