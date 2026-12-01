@@ -74,6 +74,11 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   final FundingReservationPort? _fundingReservations;
   final Future<Result<void, SyncFailure>> Function(WalletKey)
   _deleteCatalogEntry;
+
+  /// Whether a removal deletes the catalog row before the native state, as
+  /// with several views. A listed row over a tombstone is then a registration
+  /// newer than it, never an interrupted removal: startup never removes it.
+  final bool _catalogRemovedFirst;
   final ElectrumSync _sync;
   final Future<String> Function() _documentsDirectory;
   final _changes = StreamController<WalletRevisionState>.broadcast();
@@ -105,6 +110,7 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     required this._inputReservations,
     this._fundingReservations,
     required this._deleteCatalogEntry,
+    this._catalogRemovedFirst = false,
     required this._sync,
     required this._documentsDirectory,
     required this._freezes,
@@ -842,14 +848,20 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     final catalogKeys = descriptors.map((descriptor) => descriptor.key).toSet();
     // A cleanup owed for a wallet the catalog names again belongs to that
     // registration: it is replaced below, never replayed as a removal.
-    final replacing = await _replayCleanups(skip: catalogKeys);
+    final replacing = await _replayCleanups(
+      skip: _catalogRemovedFirst ? catalogKeys : const {},
+    );
     _unavailable.removeWhere((key, _) => !catalogKeys.contains(key));
     for (final descriptor in descriptors) {
       try {
         final state = await _state(services, descriptor.key);
-        if (state != null && replacing.contains(descriptor.key)) {
-          // A registration newer than the owed removal: even over its
-          // tombstone, the row stays and gets a new incarnation.
+        if (_catalogRemovedFirst &&
+            state != null &&
+            (state.lifecycle == WalletLifecycle.deleted ||
+                replacing.contains(descriptor.key))) {
+          // A registration newer than any removal: whether or not a cleanup
+          // record can be read, the row stays and, over a tombstone or an
+          // owed incarnation, gets a new one.
           await _create(descriptor.key);
           continue;
         }

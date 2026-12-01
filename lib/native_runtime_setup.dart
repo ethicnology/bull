@@ -67,6 +67,7 @@ void registerNativeRuntime(
       deleteCatalogEntry: SecretsWalletCatalog.removal(
         locator<SecretsInventory>(),
       ),
+      catalogRemovedFirst: multiViewSupported,
       sync: locator<ElectrumSync>(),
       documentsDirectory: () async =>
           (await getApplicationDocumentsDirectory()).path,
