@@ -61,6 +61,7 @@ void registerNativeRuntime(
   locator.registerLazySingleton<WalletNativeRuntime>(
     () => WalletNativeRuntime.open(
       catalog: locator<WalletCatalogPort>(),
+      cleanups: SecretsNativeCleanups(locator<SecretsInventory>()),
       reserved: locator<ReservedAddressPort>(),
       inputReservations: locator<InputReservationPort>(),
       deleteCatalogEntry: SecretsWalletCatalog.removal(
