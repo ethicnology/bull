@@ -274,4 +274,36 @@ void _suite() {
       isA<SecretNotFoundFailure>(),
     );
   });
+
+  test('a handle taken before its view left the seed reads the same whether '
+      'or not another view still holds it', () async {
+    final readings = <bool, String>{};
+    for (final held in [false, true]) {
+      await first.inventory.close();
+      await second.inventory.close();
+      await fixture.close();
+      fixture = await ViewFixture.create();
+      await fixture.sql([
+        "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+      ]);
+      first = await _Connection.open(fixture, evidence);
+      second = await _Connection.open(fixture, evidence);
+      final seed = await first.takeWords();
+      ok(await first.inventory.registerWallet(_wallet(seed)));
+      if (held) {
+        second.authority.grant('b');
+        await second.takeWords();
+        ok(await second.inventory.registerWallet(_wallet(seed, 'theirs')));
+      }
+      final handle = ok(await first.secrets.fetch(seed));
+      ok(await first.inventory.removeWallet(_wallet(seed).id));
+      ok(await first.references.deleteUnreferenced(first.secrets, seed));
+      readings[held] = switch (await handle.verify.mnemonic(_words)) {
+        Ok(:final value) => 'ok $value',
+        Err(:final failure) => '${failure.runtimeType}: ${failure.logMessage}',
+      };
+    }
+    expect(readings[true], readings[false]);
+    expect(readings[false], startsWith('SecretNotFoundFailure'));
+  });
 }
