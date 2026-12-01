@@ -169,16 +169,21 @@ Future<SecretBackupProjection> readSecretBackupProjection(
   RecoverBullDatabase database,
   String fingerprint, {
   String? excludingWalletId,
+  bool Function(String walletId)? owns,
+  bool includeVaultStatus = true,
 }) async {
-  final rows =
-      await (database.select(database.recoverbullWalletBackups)..where(
-            (row) =>
-                row.secretFingerprint.equals(fingerprint) &
-                (excludingWalletId == null
-                    ? const Constant(true)
-                    : row.walletId.isNotValue(excludingWalletId)),
-          ))
-          .get();
+  final rows = [
+    for (final row
+        in await (database.select(database.recoverbullWalletBackups)..where(
+              (row) =>
+                  row.secretFingerprint.equals(fingerprint) &
+                  (excludingWalletId == null
+                      ? const Constant(true)
+                      : row.walletId.isNotValue(excludingWalletId)),
+            ))
+            .get())
+      if (owns == null || owns(row.walletId)) row,
+  ];
   int? encrypted;
   int? physical;
   var encryptedTested = false;
@@ -195,16 +200,17 @@ Future<SecretBackupProjection> readSecretBackupProjection(
       physical = value;
     }
   }
-  final latestVerified =
-      await (database.select(database.recoverbullBackupStatus)
-            ..where(
-              (row) =>
-                  row.fingerprint.equals(fingerprint) &
-                  row.verifiedAt.isNotNull(),
-            )
-            ..orderBy([(row) => OrderingTerm.desc(row.verifiedAt)])
-            ..limit(1))
-          .getSingleOrNull();
+  final latestVerified = !includeVaultStatus
+      ? null
+      : await (database.select(database.recoverbullBackupStatus)
+              ..where(
+                (row) =>
+                    row.fingerprint.equals(fingerprint) &
+                    row.verifiedAt.isNotNull(),
+              )
+              ..orderBy([(row) => OrderingTerm.desc(row.verifiedAt)])
+              ..limit(1))
+            .getSingleOrNull();
   if (latestVerified?.verifiedAt case final time?) {
     encryptedTested = true;
     final millis = time.millisecondsSinceEpoch;
