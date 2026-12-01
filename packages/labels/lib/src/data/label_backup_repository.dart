@@ -10,6 +10,7 @@ import 'package:drift/drift.dart'
 import 'package:labels/labels_table.dart';
 import 'package:labels/labels_table.drift.dart';
 import 'package:primitives/primitives.dart';
+import 'package:secrets/storage.dart' show WalletPropertyScope;
 
 import '../domain/bip329_wallet_origin.dart';
 import '../domain/label_backup_scope.dart';
@@ -34,12 +35,16 @@ final class LabelBackupRepository {
   final DriftLabelsRepository _labels;
   final FrozenUtxosFreezeStore _freezes;
 
+  final WalletPropertyScope _scope;
+
   LabelBackupRepository({
     required GeneratedDatabase database,
     required this._walletFreeze,
+    WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) : _database = database,
-       _labels = DriftLabelsRepository(database: database),
-       _freezes = FrozenUtxosFreezeStore(database: database);
+       _scope = scope,
+       _labels = DriftLabelsRepository(database: database, scope: scope),
+       _freezes = FrozenUtxosFreezeStore(database: database, scope: scope);
 
   Stream<void> get changes => _database
       .tableUpdates(
@@ -64,8 +69,9 @@ final class LabelBackupRepository {
           ]);
         final frozen = <(String, String)>{
           for (final row in await freezes.get())
-            if (scope.wallets.containsKey(row.walletId))
-              (row.walletId, '${row.txId}:${row.vout}'),
+            if (_scope.owns(row.walletId) &&
+                scope.wallets.containsKey(_scope.idOf(row.walletId)))
+              (_scope.idOf(row.walletId), '${row.txId}:${row.vout}'),
         };
         final records = <BackupLabelRecord>[];
         var unattributed = 0;
@@ -368,7 +374,7 @@ final class LabelBackupRepository {
       final frozen =
           await (_database.select(_freezes.frozenUtxos)..where(
                 (row) =>
-                    row.walletId.equals(request.walletId) &
+                    row.walletId.equals(_scope.key(request.walletId)) &
                     row.txId.equals(outpoint.txId) &
                     row.vout.equals(outpoint.vout),
               ))
@@ -423,13 +429,14 @@ final class LabelBackupRepository {
         .get();
     return [
       for (final row in rows)
-        _StoredLabel(
-          row.read<int>('id'),
-          row.read<String>('label'),
-          row.read<String>('reference'),
-          row.read<String>('type'),
-          row.readNullable<String>('origin'),
-        ),
+        if (_scope.owns(row.read<String>('reference')))
+          _StoredLabel(
+            row.read<int>('id'),
+            row.read<String>('label'),
+            _scope.idOf(row.read<String>('reference')),
+            row.read<String>('type'),
+            row.readNullable<String>('origin'),
+          ),
     ];
   }
 }

@@ -6,6 +6,7 @@ import 'package:labels/src/data/label_row_mapper.dart';
 import 'package:labels/src/domain/label_entity.dart';
 import 'package:labels/src/domain/labels_repository_port.dart';
 import 'package:labels/src/domain/new_label.dart';
+import 'package:secrets/storage.dart' show WalletPropertyScope;
 
 import 'drift_labels_repository.drift.dart';
 
@@ -13,8 +14,14 @@ import 'drift_labels_repository.drift.dart';
 class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
     with $DriftLabelsRepositoryMixin
     implements LabelsRepositoryPort {
-  DriftLabelsRepository({required GeneratedDatabase database})
-    : super(database);
+  /// With several views each view keeps its own labels: a row's reference is
+  /// keyed by the view in use, and only that view's rows are read back.
+  final WalletPropertyScope _scope;
+
+  DriftLabelsRepository({
+    required GeneratedDatabase database,
+    this._scope = const WalletPropertyScope.unscoped(),
+  }) : super(database);
 
   @override
   Future<LabelEntity> store(NewLabel newLabel) async {
@@ -40,7 +47,8 @@ class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
       label: LabelEntity.sanitizeLabel(newLabel.label),
       origin: newLabel.origin,
     );
-    final companion = LabelRowMapper.newLabelEntityToCompanion(normalized);
+    final companion = LabelRowMapper.newLabelEntityToCompanion(normalized)
+        .copyWith(reference: Value(_scope.key(normalized.reference)));
     final id = await into(labelsTable).insert(
       companion,
       onConflict: DoUpdate(
@@ -79,7 +87,7 @@ class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
   Future<List<LabelEntity>> fetchByReference(String reference) async {
     final rows = await (select(
       labelsTable,
-    )..where((row) => row.reference.equals(reference))).get();
+    )..where((row) => row.reference.equals(_scope.key(reference)))).get();
     return _mapRowsTolerantly(rows);
   }
 
@@ -88,11 +96,16 @@ class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
     final row = await (select(
       labelsTable,
     )..where((row) => row.id.equals(id))).getSingleOrNull();
-    return row != null ? LabelRowMapper.toLabelEntity(row) : null;
+    if (row == null || !_scope.owns(row.reference)) return null;
+    return LabelRowMapper.toLabelEntity(_unscoped(row));
   }
 
   @override
   Future<void> trash(int id) async {
+    final row = await (select(
+      labelsTable,
+    )..where((row) => row.id.equals(id))).getSingleOrNull();
+    if (row == null || !_scope.owns(row.reference)) return;
     await (delete(labelsTable)..where((row) => row.id.equals(id))).go();
   }
 
@@ -112,8 +125,9 @@ class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
   List<LabelEntity> _mapRowsTolerantly(List<LabelRow> rows) {
     final entities = <LabelEntity>[];
     for (final row in rows) {
+      if (!_scope.owns(row.reference)) continue;
       try {
-        entities.add(LabelRowMapper.toLabelEntity(row));
+        entities.add(LabelRowMapper.toLabelEntity(_unscoped(row)));
       } catch (e) {
         log.warning(
           'Skipping corrupt label row id=${row.id}: failed to map to a '
@@ -124,4 +138,7 @@ class DriftLabelsRepository extends DatabaseAccessor<GeneratedDatabase>
     }
     return entities;
   }
+
+  LabelRow _unscoped(LabelRow row) =>
+      row.copyWith(reference: _scope.idOf(row.reference));
 }

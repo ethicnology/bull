@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:labels/frozen_utxos_table.dart';
 import 'package:labels/frozen_utxos_table.drift.dart';
 import 'package:primitives/primitives.dart';
+import 'package:secrets/storage.dart' show WalletPropertyScope;
 import 'package:sync/sync.dart';
 
 import 'frozen_utxos_freeze_store.drift.dart';
@@ -15,8 +16,13 @@ import 'frozen_utxos_freeze_store.drift.dart';
 class FrozenUtxosFreezeStore extends DatabaseAccessor<GeneratedDatabase>
     with $FrozenUtxosFreezeStoreMixin
     implements FreezeStorePort {
-  FrozenUtxosFreezeStore({required GeneratedDatabase database})
-    : super(database);
+  /// With several views each view keeps its own freezes, keyed by wallet.
+  final WalletPropertyScope _scope;
+
+  FrozenUtxosFreezeStore({
+    required GeneratedDatabase database,
+    this._scope = const WalletPropertyScope.unscoped(),
+  }) : super(database);
 
   @override
   Future<Result<List<FrozenOutpoint>, SyncFailure>> readAll() async {
@@ -34,7 +40,7 @@ class FrozenUtxosFreezeStore extends DatabaseAccessor<GeneratedDatabase>
         (changes) => changes.insertAll(frozenUtxos, [
           for (final row in rows)
             FrozenUtxosCompanion.insert(
-              walletId: row.origin,
+              walletId: _scope.key(row.origin),
               txId: row.outpoint.txId,
               vout: row.outpoint.vout,
             ),
@@ -49,13 +55,20 @@ class FrozenUtxosFreezeStore extends DatabaseAccessor<GeneratedDatabase>
   @override
   Future<Result<void, SyncFailure>> unfreeze(List<Outpoint> outpoints) async {
     try {
+      final owned = [
+        for (final row in await select(frozenUtxos).get())
+          if (_scope.owns(row.walletId)) row.walletId,
+      ];
       await batch((changes) {
         for (final outpoint in outpoints) {
-          // Every origin: a coin shown frozen is always unfreezable.
+          // Every origin of the view in use: a coin shown frozen is always
+          // unfreezable.
           changes.deleteWhere(
             frozenUtxos,
             (row) =>
-                row.txId.equals(outpoint.txId) & row.vout.equals(outpoint.vout),
+                row.txId.equals(outpoint.txId) &
+                row.vout.equals(outpoint.vout) &
+                row.walletId.isIn(owned),
           );
         }
       });
@@ -67,6 +80,10 @@ class FrozenUtxosFreezeStore extends DatabaseAccessor<GeneratedDatabase>
 
   Future<List<FrozenOutpoint>> _rows() async => [
     for (final row in await select(frozenUtxos).get())
-      FrozenOutpoint((txId: row.txId, vout: row.vout), origin: row.walletId),
+      if (_scope.owns(row.walletId))
+        FrozenOutpoint((
+          txId: row.txId,
+          vout: row.vout,
+        ), origin: _scope.idOf(row.walletId)),
   ];
 }
