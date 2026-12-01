@@ -18,6 +18,8 @@ import 'package:secrets/secrets.dart';
 
 import '../../sp_fakes.dart';
 
+import 'package:secrets/testing.dart' show FixedInstallationWideStores;
+
 class _Settings extends Mock implements Preferences {}
 
 class _Account extends FakeSpAccountRepository {
@@ -106,6 +108,7 @@ void main() {
       gate = Function.apply(GetSpFeatureGateUsecase.new, const [], {
         #settingsRepository: settings,
         #configRepository: config,
+        #installation: const FixedInstallationWideStores(),
       });
     } on NoSuchMethodError {
       gate = Function.apply(GetSpFeatureGateUsecase.new, const [], {

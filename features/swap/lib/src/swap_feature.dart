@@ -1,5 +1,6 @@
 import 'package:send/send.dart';
 
+import 'domain/usecases/list_restorable_swaps_usecase.dart';
 import 'domain/usecases/refresh_pending_order_swaps_usecase.dart';
 
 import 'package:flutter/widgets.dart';
@@ -15,6 +16,7 @@ import 'package:preferences/preferences.dart';
 import 'package:primitives/primitives.dart';
 import 'package:receive/receive.dart';
 import 'package:secrets/secrets.dart';
+import 'package:secrets/storage.dart' show InstallationWideStores;
 import 'package:signers/storage.dart';
 import 'package:spend/spend.dart';
 import 'package:swaps/order_swaps.dart';
@@ -107,6 +109,7 @@ abstract interface class SwapFeature implements SwapActivity {
     required Swaps swaps,
     required OrderSwaps orders,
     required WalletInventory inventory,
+    required InstallationWideStores installation,
     required WalletNativeRuntime sync,
     required Future<Result<void, SyncFailure>> Function(WalletKey) synchronize,
     required Stream<WalletKey> finished,
@@ -218,7 +221,11 @@ abstract interface class SwapFeature implements SwapActivity {
       List.unmodifiable(routes),
       swapRecoveryRoutes(
         createRestore: () => SwapRestoreCubit(
-          restoreSwapsUsecase: RestoreSwapsUsecase(swaps.resolver, swaps.store),
+          restoreSwapsUsecase: ListRestorableSwapsUsecase(
+            RestoreSwapsUsecase(swaps.resolver, swaps.store),
+            inventory,
+            installation,
+          ),
         )..restore(),
         createRescue: (restorable) => SwapRescueCubit(
           rescueSwapUsecase: RescueSwapUsecase(

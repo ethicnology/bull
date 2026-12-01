@@ -43,6 +43,7 @@ import '../domain/wallet_registration.dart';
 import 'extensions.dart';
 import 'secret.dart';
 import 'secrets.dart';
+import 'installation_wide_stores.dart';
 import 'seed_reference_port.dart';
 import 'wallet_inventory.dart';
 
@@ -76,6 +77,17 @@ final class _InventoryCustody implements SeedReferencePort {
         Ok(:final value) => Ok(value),
         Err() => const Err(SeedReferencesUnavailable()),
       };
+}
+
+final class _InventoryInstallationWideStores implements InstallationWideStores {
+  final InventoryStore _store;
+  @override
+  final Stream<bool> changes;
+
+  const _InventoryInstallationWideStores(this._store, this.changes);
+
+  @override
+  Future<bool> off() => lockedBackgroundVetoed(_store.database);
 }
 
 /// The foreground wallet inventory. Access starts with the persisted policy.
@@ -504,6 +516,12 @@ final class SecretsInventory implements WalletInventory {
     }
     return result;
   }
+
+  /// Whether the installation-wide stores are off (R3), for the members that
+  /// own them. Off under the same condition as the locked background veto: a
+  /// build with multiple views and any credential, whatever the session.
+  late final InstallationWideStores installationWideStores =
+      _InventoryInstallationWideStores(_store, _backgroundVetoChanges.stream);
 
   /// The locked background veto ([BackgroundWalletDescriptors.backgroundVetoed])
   /// read again after every credential command, in a build with multiple

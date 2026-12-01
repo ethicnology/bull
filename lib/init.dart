@@ -355,6 +355,7 @@ class Bull {
           freezeAttributedOutpoints: freeze,
           openWallet: openWallet,
           readInSession: (read) => inventory.readInSession(read),
+          installationWideStores: inventory.installationWideStores,
         ),
         openElectrum: (readPreferences, tor) => Electrum.open(
           file: electrumFile,
@@ -506,6 +507,7 @@ Future<void> _setupArkRegtestProfile() async {
   await ArkForegroundHost.setup(
     locator,
     inventory: locator<SecretsInventory>(),
+    installation: locator<SecretsInventory>().installationWideStores,
     backgroundVetoChanges: locator<SecretsInventory>().backgroundVetoChanges,
     boardFunding: () => arkBoardFundingBinding(
       authority: locator<SqliteArkFundingReservations>(),

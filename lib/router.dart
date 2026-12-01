@@ -178,6 +178,7 @@ class AppRouter {
   }) => SilentFeature.mount(
     preferences: locator(),
     secrets: locator(),
+    installation: locator<SecretsInventory>().installationWideStores,
     readDefaultFingerprint: readDefaultFingerprint,
     readRouteAccess: (context) {
       final settings = Settings.readEnvironment(context);
@@ -425,6 +426,7 @@ class AppRouter {
       navigatorKey: rootNavigatorKey,
       checkAvailability: locator<Exchange>().guardTradingEntry,
       resolveAccess: locator<Exchange>().resolveAccess,
+      installationOff: locator<Exchange>().installationOff,
       // The exchange settings routes are nested under the settings hub below.
       paths:
           ExchangeGuardedPaths.mounted +
@@ -500,6 +502,7 @@ class AppRouter {
       ),
       _sendRoutes.consolidation,
       SettingsFeature.mount(
+        refreshOnOpen: true,
         exchange: locator.call<Exchange>,
         settings: locator.call<Settings>,
         appSettingsRoutes: locator<NetworkFeature>().routes.appSettings,
@@ -524,6 +527,10 @@ class AppRouter {
               ),
               vaultStatus: (context) =>
                   locator<RecoverBullFacade>().status(context),
+              recoverBullAvailable: () =>
+                  locator<RecoverBullFacade>().available(),
+              recoverBullChanges: () =>
+                  locator<RecoverBullFacade>().availabilityChanges(),
               encryptedIcon: Image.asset(
                 Assets.misc.encryptedVault.path,
                 fit: .contain,

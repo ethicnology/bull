@@ -3,6 +3,11 @@ import 'package:primitives/primitives.dart';
 import 'package:transactions/testing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:secrets/secrets.dart' show WalletInventory;
+import 'package:secrets/storage.dart';
+import 'package:secrets/testing.dart';
+
+import 'dart:io';
 
 /// The failure an [Err] carries, typed by the [Result]; an [Ok] fails the test.
 F _failureOf<T, F extends Failure>(Result<T, F> result) => switch (result) {
@@ -19,6 +24,20 @@ T _valueOf<T, F extends Failure>(Result<T, F> result) => switch (result) {
 class _MockGetSwapUsecase extends Mock implements GetSwapUsecase {}
 
 class _MockWatchSwapUsecase extends Mock implements WatchSwapUsecase {}
+
+class _MockInventory extends Mock implements WalletInventory {}
+
+final class _StoresOn implements InstallationWideStores {
+  const _StoresOn();
+
+  @override
+  Future<bool> off() async => false;
+
+  @override
+  Stream<bool> get changes => const Stream.empty();
+}
+
+final _shown = CheckSwapOpenedUsecase(_MockInventory(), const _StoresOn());
 
 Swap _swap() => Swap.lnReceive(
   id: 'swap-1',
@@ -38,7 +57,7 @@ void main() {
 
     setUp(() {
       getSwap = _MockGetSwapUsecase();
-      usecase = GetTransactionSwapUsecase(getSwap);
+      usecase = GetTransactionSwapUsecase(getSwap, _shown);
     });
 
     test('forwards the swap on success', () async {
@@ -72,7 +91,7 @@ void main() {
 
     setUp(() {
       watchSwap = _MockWatchSwapUsecase();
-      usecase = WatchTransactionSwapUsecase(watchSwap);
+      usecase = WatchTransactionSwapUsecase(watchSwap, _shown);
     });
 
     test('wraps each event in Ok', () async {
@@ -107,6 +126,54 @@ void main() {
         _failureOf(emitted.single),
         isA<TransactionSwapUnavailableFailure>(),
       );
+    });
+  });
+
+  group('a protected installation (R3)', () {
+    late Directory directory;
+
+    setUp(() async {
+      directory = await Directory.systemTemp.createTemp('swap-details-r3-');
+    });
+
+    tearDown(() => directory.delete(recursive: true));
+
+    test('the details of a swap outside the opened views are refused only in '
+        'a build with multiple views', () async {
+      final opened = await openInventoryForTesting(directory, protected: true);
+      addTearDown(opened.close);
+      final getSwap = _MockGetSwapUsecase();
+      final watchSwap = _MockWatchSwapUsecase();
+      final swap = _swap();
+      when(() => getSwap.execute(swapId: 'swap-1'))
+          .thenAnswer((_) async => Ok(swap));
+      when(() => watchSwap.execute('swap-1'))
+          .thenAnswer((_) => Stream.value(swap));
+      final check = CheckSwapOpenedUsecase(
+        opened.inventory,
+        opened.inventory.installationWideStores,
+      );
+
+      final read = await GetTransactionSwapUsecase(
+        getSwap,
+        check,
+      ).execute('swap-1');
+      final watched = await WatchTransactionSwapUsecase(
+        watchSwap,
+        check,
+      ).execute('swap-1').toList();
+
+      if (multiViewSupported) {
+        expect(_failureOf(read), isA<TransactionSwapUnavailableFailure>());
+        expect(watched, hasLength(1));
+        expect(
+          _failureOf(watched.single),
+          isA<TransactionSwapUnavailableFailure>(),
+        );
+      } else {
+        expect(_valueOf(read), swap);
+        expect(_valueOf(watched.single), swap);
+      }
     });
   });
 }

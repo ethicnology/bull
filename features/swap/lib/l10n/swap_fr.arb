@@ -241,5 +241,6 @@
   "swapHomeLightningToLiquid": "Lightning → L-BTC",
   "swapHomeLightningToBitcoin": "Lightning → BTC",
   "swapHomeLiquidToLightning": "L-BTC → Lightning",
-  "swapHomeBitcoinToLightning": "BTC → Lightning"
+  "swapHomeBitcoinToLightning": "BTC → Lightning",
+  "swapsFailureInstallationOff": "L’auto-swap et le réglage du serveur de swap sont désactivés tant qu’un code PIN protège l’application."
 }

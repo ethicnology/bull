@@ -13,6 +13,8 @@ import 'package:mocktail/mocktail.dart';
 
 import '../../sp_fakes.dart';
 
+import 'package:secrets/testing.dart' show FixedInstallationWideStores;
+
 class MockSettingsRepository extends Mock implements Preferences {}
 
 class MockSpBackendConfigRepository extends Mock
@@ -175,6 +177,7 @@ void main() {
       final getUsecase = GetSpWalletUsecase(
         ensureSpSessionUsecase: ensureSpSession,
         getSpFeatureGateUsecase: GetSpFeatureGateUsecase(
+          installation: const FixedInstallationWideStores(),
           settingsRepository: settingsRepo,
           configRepository: configRepo,
         ),

@@ -276,6 +276,7 @@ void main() {
         },
       );
       final recovery = RecoverBullFeature.create(
+        installationWideStores: const FixedInstallationWideStores(),
         secrets: Secrets(
           authority: unlockedSessionAuthority(),
           scratchDirectory: () async => directory.path,
@@ -350,6 +351,7 @@ void main() {
             authority: unlockedSessionAuthority(),
             scratchDirectory: () async => directory.path,
           ),
+          installation: inventoryFixture.inventory.installationWideStores,
           readDefaultFingerprint: (_) async => const Ok(null),
           readRouteAccess: (_) =>
               (environment: null, isSuperuser: false, isDevModeEnabled: false),
@@ -476,6 +478,7 @@ void main() {
         TransactionsFeature.mount(
           transactionServices,
           inventory: inventoryFixture.inventory,
+          installation: inventoryFixture.inventory.installationWideStores,
           loadWallet: (_) =>
               throw StateError('Unexpected transaction history read'),
           findDescriptor: (_) => throw StateError('Unexpected descriptor read'),
@@ -499,6 +502,7 @@ void main() {
       locator.registerSingleton(
         ReceiveFeature.mount(
           receiveServices,
+          installation: const FixedInstallationWideStores(),
           rootNavigatorKey: AppRouter.rootNavigatorKey,
           inventory: inventory,
           loadWallet: (_) => throw StateError('Unexpected receive wallet read'),

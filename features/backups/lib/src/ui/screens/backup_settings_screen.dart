@@ -16,6 +16,8 @@ import 'package:bull_ui/bull_ui.dart'
         BullTypographyX;
 import 'package:go_router/go_router.dart';
 
+import '../widgets/recoverbull_entry.dart';
+
 class BackupSettingsScreen extends StatelessWidget {
   final VoidCallback onExportTransactions;
   final VoidCallback? onOpenAutomaticBackup;
@@ -24,8 +26,14 @@ class BackupSettingsScreen extends StatelessWidget {
   /// Rebuilds the automatic backup entry when its status changes.
   final Listenable? automaticBackupChanges;
 
+  /// Whether RecoverBull entries may be offered (R3).
+  final Future<bool> Function() recoverBullAvailable;
+  final Stream<bool> Function() recoverBullChanges;
+
   const BackupSettingsScreen({
     super.key,
+    required this.recoverBullAvailable,
+    required this.recoverBullChanges,
     required this.onExportTransactions,
     this.onOpenAutomaticBackup,
     this.automaticBackupStatus,
@@ -80,18 +88,27 @@ class BackupSettingsScreen extends StatelessWidget {
                       if (state.lastEncryptedBackup != null ||
                           state.lastPhysicalBackup != null)
                         const _TestBackupButton(),
-                      BullSettingsEntryItem(
-                        icon: Icons.cloud_circle,
-                        iconColor: context.bull.secondary,
-                        textColor: context.bull.secondary,
-                        title: context.loc.backupSettingsRecoverBullSettings,
-                        onTap: () => RecoverBullFeature.open(
-                          context,
-                          RecoverBullFlow.settings,
+                      RecoverBullEntry(
+                        available: recoverBullAvailable,
+                        changes: recoverBullChanges(),
+                        child: Column(
+                          children: [
+                            BullSettingsEntryItem(
+                              icon: Icons.cloud_circle,
+                              iconColor: context.bull.secondary,
+                              textColor: context.bull.secondary,
+                              title:
+                                  context.loc.backupSettingsRecoverBullSettings,
+                              onTap: () => RecoverBullFeature.open(
+                                context,
+                                RecoverBullFlow.settings,
+                              ),
+                            ),
+                            if (state.lastEncryptedBackup != null)
+                              const _ViewVaultKeyButton(),
+                          ],
                         ),
                       ),
-                      if (state.lastEncryptedBackup != null)
-                        const _ViewVaultKeyButton(),
                       const Gap(16),
                       _BackupSectionHeader(
                         title: context.loc.backupSettingsDataSection,

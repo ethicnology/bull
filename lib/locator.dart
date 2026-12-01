@@ -203,6 +203,8 @@ class AppLocator {
       regtestBackups: locator<RecoverBullWalletBackups>(
         instanceName: 'regtest',
       ),
+      installationWideStores:
+          locator<SecretsInventory>().installationWideStores,
     );
     locator.registerSingleton<RecoverBullFeature>(
       feature,
@@ -378,10 +380,15 @@ class AppLocator {
     final swaps = await SwapEngineSetup.open(
       locator,
       inventory: locator<SecretsInventory>(),
+      installation: locator<SecretsInventory>().installationWideStores,
     );
     if (swaps case Err()) return swaps;
     CoreLocator.registerUsecases(locator);
-    mountPayjoin(locator, startRecovery: false);
+    mountPayjoin(
+      locator,
+      installation: locator<SecretsInventory>().installationWideStores,
+      startRecovery: false,
+    );
 
     // Register feature-specific dependencies
     final inventory = locator<SecretsInventory>();
@@ -547,10 +554,14 @@ class AppLocator {
         payjoin: locator<PayjoinPolicyAccess>(),
         backgroundSchedule: locator<BackgroundSchedule>(),
         notificationChannelId: PaymentNotifications.channelId,
+        installationWideStores: inventory.installationWideStores,
       ),
       dispose: (settings) => settings.close(),
     );
-    const LogsFeature().setup(locator);
+    const LogsFeature().setup(
+      locator,
+      installationWideStores: inventory.installationWideStores,
+    );
     BtcMapFeature.setup(locator);
     locator.registerLazySingleton<BitcoinPriceFeature>(
       () => BitcoinPriceFeature.mount(
@@ -567,6 +578,7 @@ class AppLocator {
       TransactionsFeature.mount(
         locator,
         inventory: inventory,
+        installation: inventory.installationWideStores,
         loadWallet: (key) => locator<WalletNativeRuntime>().loadWallet(key),
         findDescriptor: (key) => locator<WalletCatalogPort>().find(key),
         synchronize: (descriptor) =>
@@ -620,6 +632,7 @@ class AppLocator {
         locator,
         rootNavigatorKey: AppRouter.rootNavigatorKey,
         inventory: inventory,
+        installation: inventory.installationWideStores,
         loadWallet: (key) => locator<WalletNativeRuntime>().loadWallet(key),
         readSigner: locator<SignerDevices>().read,
         poll: (id, {required isActive}) =>
@@ -679,6 +692,7 @@ class AppLocator {
         swaps: locator<Swaps>(),
         orders: locator<OrderSwaps>(),
         inventory: inventory,
+        installation: inventory.installationWideStores,
         sync: locator<WalletNativeRuntime>(),
         synchronize: (key) => locator<ForegroundWalletSynchronization>()
             .executeKey(key, locator<WalletCatalogPort>()),
@@ -817,7 +831,11 @@ class AppLocator {
         amountDisplay: OverviewAmountDisplay(
           locator<AmountDisplayPreferencesReader>(),
         ),
-        ongoingSwaps: OngoingSwaps(locator<SwapStore>()),
+        ongoingSwaps: OngoingSwaps(
+          locator<SwapStore>(),
+          inventory: inventory,
+          installation: inventory.installationWideStores,
+        ),
         swapActivity: locator<SwapActivity>(),
         swapServerCheck: SwapHomeServerCheck(locator<BoltzSwaps>()),
         readBackupWarning: () => BackupsFeature.readWarningNeeded(

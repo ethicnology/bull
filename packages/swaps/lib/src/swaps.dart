@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:preferences/preferences.dart' show Preferences;
 import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart';
+import 'package:secrets/storage.dart' show InstallationWideStores;
 import 'package:sync/sync.dart' show WalletConnectionPort;
 
 import 'data/auto_swap_settings_repository_impl.dart';
@@ -51,6 +52,7 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
   final SwitchableSwapEngine _engine;
   final SwapEngineSwitcher _switcher;
   final SwapWatcher watcher;
+  final Future<bool> Function() _installationOff;
   Future<void>? _closing;
 
   Swaps._(
@@ -60,6 +62,7 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
     this._engine,
     this._switcher,
     this.watcher,
+    this._installationOff,
   );
 
   SwapStore get store => _engine;
@@ -85,7 +88,11 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
     required Future<SwapWalletTx?> Function(String, {required String walletId})
     walletTx,
     required Future<List<SwapWalletTx>> Function(String, {bool sync}) walletTxs,
+    required InstallationWideStores installation,
   }) async {
+    // R3: the auto-swap target, the server setting, restore and rescue serve
+    // the whole installation. Claims and refunds of stored swaps never ask.
+    final installationOff = installation.off;
     final servers = SwapServerSettingRepositoryImpl(
       secrets: secrets.swapKeychain,
     );
@@ -189,6 +196,7 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
           engine,
           switcher,
           watcher,
+          installationOff,
         ),
       );
     } on SwapsFailure catch (failure) {
@@ -239,11 +247,19 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
   Future<Result<SwapServer, SwapsFailure>> setServer(
     String input, {
     SwapServerCredentials? credentials,
-  }) => _servers.setServer(input, credentials: credentials);
+  }) async {
+    if (await _installationOff()) {
+      return const Err(SwapsInstallationOffFailure());
+    }
+    return _servers.setServer(input, credentials: credentials);
+  }
 
   @override
   @useResult
   Future<Result<AutoSwap, SwapsFailure>> readAutoSwap() async {
+    if (await _installationOff()) {
+      return const Err(SwapsInstallationOffFailure());
+    }
     try {
       return Ok(await _autoSwap.getAutoSwapParams());
     } on SwapsFailure catch (failure) {
@@ -256,6 +272,9 @@ final class Swaps implements SwapServerSettings, AutoSwapSettings, SwapRouting {
   @override
   @useResult
   Future<Result<void, SwapsFailure>> saveAutoSwap(AutoSwap settings) async {
+    if (await _installationOff()) {
+      return const Err(SwapsInstallationOffFailure());
+    }
     if (settings.violation != null) {
       return const Err(SwapsInvalidAutoSwapSettingsFailure());
     }
