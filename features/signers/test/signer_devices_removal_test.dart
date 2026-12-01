@@ -81,6 +81,13 @@ void main() {
     expect(await store.remove('w'), isA<Ok>());
     openViewForTesting(authority, 'all');
     expect(await _deviceOf(store, 'w'), SignerDevice.bitbox02);
+    // A late step after the session ended owns nothing: it never reaches the
+    // first view's association.
+    lockForTesting(authority);
+    expect(await _deviceOf(store, 'w'), isNull);
+    expect(await store.remove('w'), isA<Ok>());
+    openViewForTesting(authority, 'all');
+    expect(await _deviceOf(store, 'w'), SignerDevice.bitbox02);
   });
 
   test('removes one association and tolerates a missing one', () async {
