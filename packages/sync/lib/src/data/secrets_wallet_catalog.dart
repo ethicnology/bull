@@ -3,6 +3,7 @@ import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart' show SecretFailure;
 import 'package:secrets/storage.dart';
 
+import '../domain/ports/native_cleanup_port.dart';
 import '../domain/ports/wallet_catalog_port.dart';
 import '../domain/public_wallet_descriptor.dart';
 import '../domain/sync_failure.dart';
@@ -196,3 +197,41 @@ WalletCatalogPort catalogForTesting(
   Future<Result<List<RegisteredWalletDescriptor>, SecretFailure>> Function()
   read,
 ) => SecretsWalletCatalog._testing(read);
+
+/// The native cleanups Secrets records with each removed wallet row.
+final class SecretsNativeCleanups implements NativeCleanupPort {
+  final SecretsInventory _inventory;
+
+  const SecretsNativeCleanups(this._inventory);
+
+  @override
+  Future<Result<List<NativeCleanup>, SyncFailure>> pending() async =>
+      switch (await _inventory.pendingNativeCleanups()) {
+        Ok(:final value) => Ok([
+          for (final row in value)
+            if (_network(row.network) case final network?)
+              (
+                key: WalletKey(id: row.walletId, network: network),
+                generation: row.generation,
+              ),
+        ]),
+        Err() => const Err(SyncStorageFailure()),
+      };
+
+  @override
+  Future<Result<void, SyncFailure>> done(NativeCleanup cleanup) async =>
+      (await _inventory.nativeCleanupDone(
+        cleanup.key.id,
+        cleanup.generation,
+      )).mapErr((_) => const SyncStorageFailure());
+
+  static Network? _network(String code) => switch (code) {
+    'bitcoinMainnet' => BitcoinNetwork.mainnet,
+    'bitcoinTestnet' => BitcoinNetwork.testnet,
+    'bitcoinRegtest' => BitcoinNetwork.regtest,
+    'liquidMainnet' => LiquidNetwork.mainnet,
+    'liquidTestnet' => LiquidNetwork.testnet,
+    'liquidRegtest' => LiquidNetwork.regtest,
+    _ => null,
+  };
+}

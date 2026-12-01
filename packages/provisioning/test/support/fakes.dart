@@ -31,10 +31,18 @@ final class FakeNativeLifecycle implements WalletNativeLifecycle {
   }
 
   @override
-  Future<Result<void, SyncFailure>> delete(WalletKey key) {
+  Future<Result<void, SyncFailure>> delete(WalletKey key, {int? generation}) {
     deleted.add(key);
     return Future.value(const Ok(null));
   }
+
+  /// Generations the test gives the wallet's native state, by id.
+  final Map<String, int> generations = {};
+  final List<int?> deletedGenerations = [];
+
+  @override
+  Future<Result<int?, SyncFailure>> generation(WalletKey key) async =>
+      Ok(generations[key.id]);
 
   @override
   Future<Result<void, SyncFailure>> catalogDeleted(WalletKey key) {

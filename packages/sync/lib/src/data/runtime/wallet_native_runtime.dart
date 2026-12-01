@@ -51,7 +51,13 @@ final class RetainedBalanceDemand {
 abstract interface class WalletNativeLifecycle {
   Future<Result<void, SyncFailure>> prepareCreate(WalletKey key);
   Future<Result<void, SyncFailure>> create(WalletKey key);
-  Future<Result<void, SyncFailure>> delete(WalletKey key);
+
+  /// Deletes the native state of [key]. With [generation], only that
+  /// incarnation: a later one is left alone and the cleanup reads as done.
+  Future<Result<void, SyncFailure>> delete(WalletKey key, {int? generation});
+
+  /// The generation of [key]'s native state, null when there is none.
+  Future<Result<int?, SyncFailure>> generation(WalletKey key);
   Future<Result<void, SyncFailure>> catalogDeleted(WalletKey key);
   Future<Result<int?, SyncFailure>> issuedReceiveIndex(WalletKey key);
   Future<Result<({String address, int index}), SyncFailure>> receive(
@@ -62,6 +68,7 @@ abstract interface class WalletNativeLifecycle {
 
 final class WalletNativeRuntime implements WalletNativeLifecycle {
   final WalletCatalogPort _catalog;
+  final NativeCleanupPort? _cleanups;
   final ReservedAddressPort _reserved;
   final InputReservationPort _inputReservations;
   final FundingReservationPort? _fundingReservations;
@@ -90,6 +97,7 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
 
   WalletNativeRuntime.open({
     required this._catalog,
+    this._cleanups,
     required this._reserved,
     required this._inputReservations,
     this._fundingReservations,
@@ -187,8 +195,18 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   Future<Result<void, SyncFailure>> create(WalletKey key) =>
       _result(() => _create(key));
   @override
-  Future<Result<void, SyncFailure>> delete(WalletKey key) =>
-      _result(() => _delete(key));
+  Future<Result<void, SyncFailure>> delete(WalletKey key, {int? generation}) =>
+      _result(
+        () => generation == null
+            ? _delete(key)
+            : _cleanUp((key: key, generation: generation)),
+      );
+  @override
+  Future<Result<int?, SyncFailure>> generation(WalletKey key) =>
+      _result(() async {
+        final services = await _services;
+        return (await _state(services, key))?.stamp.generation;
+      });
   @override
   Future<Result<({String address, int index}), SyncFailure>> receive(
     WalletKey key, {
@@ -732,7 +750,37 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     await _initialize();
   }
 
+  /// Deletes the recorded incarnation of each owed cleanup, or of [only]'s.
+  /// A generation already gone, deleted or superseded, counts as done.
+  Future<void> _replayCleanups({WalletKey? only}) async {
+    final cleanups = _cleanups;
+    if (cleanups == null) return;
+    for (final cleanup in _value(await cleanups.pending())) {
+      if (only != null && cleanup.key != only) continue;
+      await _cleanUp(cleanup);
+    }
+  }
+
+  Future<void> _cleanUp(NativeCleanup cleanup) async {
+    final services = await _services;
+    final result = await services.writer.delete(
+      cleanup.key,
+      expectedGeneration: cleanup.generation,
+    );
+    switch (result) {
+      case Ok():
+      case Err(failure: SyncNotFoundFailure()):
+        _unavailable.remove(cleanup.key);
+        if (_cleanups case final cleanups?) {
+          _value(await cleanups.done(cleanup));
+        }
+      case Err(:final failure):
+        throw WalletSnapshotException(failure);
+    }
+  }
+
   Future<void> _provision() async {
+    await _replayCleanups();
     final services = await _services;
     final descriptors = _value(await _catalog.list());
     final catalogKeys = descriptors.map((descriptor) => descriptor.key).toSet();
@@ -814,6 +862,9 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   };
 
   Future<void> _prepareCreate(WalletKey key) async {
+    // A removal's cleanup still owed for this wallet runs first: the import
+    // starts a new incarnation instead of adopting the removed one.
+    await _replayCleanups(only: key);
     final services = await _services;
     final state = await _state(services, key);
     if (state != null && state.lifecycle == WalletLifecycle.deleted) {
