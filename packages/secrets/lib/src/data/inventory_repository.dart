@@ -555,6 +555,18 @@ final class InventoryRepository {
           refused = secretNotInViewFailure;
           return false;
         }
+        // A cleanup owed for this wallet's last incarnation: one being run now
+        // must finish first; one not yet run is superseded, and this
+        // registration keeps that incarnation.
+        final cleanup = await (_database.select(
+          _database.pendingNativeCleanups,
+        )..where((row) => row.walletId.equals(wallet.id))).getSingleOrNull();
+        if (cleanup != null && cleanup.claimed) throw const _CleanupRunning();
+        if (cleanup != null) {
+          await (_database.delete(
+            _database.pendingNativeCleanups,
+          )..where((row) => row.walletId.equals(wallet.id))).go();
+        }
         final exists = await (_database.select(
           _database.wallets,
         )..where((row) => row.id.equals(wallet.id))).getSingleOrNull();
@@ -784,6 +796,31 @@ final class InventoryRepository {
     orElse: FetchSecretFailure.new,
   );
 
+  /// Takes the cleanup of [walletId] owed for [generation] for the caller
+  /// about to run it; false when there is none, it was superseded, or another
+  /// run holds it. [reclaim], at a start, takes a claim a stopped run left.
+  Future<Result<bool, SecretFailure>> claimNativeCleanup(
+    String walletId,
+    int generation, {
+    required bool reclaim,
+  }) => boundary(
+    () => guardedTransaction(_database, () async {
+      await serializeInventoryWrites(_database);
+      final claimed =
+          await (_database.update(_database.pendingNativeCleanups)..where(
+                (row) =>
+                    row.walletId.equals(walletId) &
+                    row.generation.equals(generation) &
+                    (reclaim ? const Constant(true) : row.claimed.not()),
+              ))
+              .write(
+                const PendingNativeCleanupsCompanion(claimed: Value(true)),
+              );
+      return claimed > 0;
+    }),
+    orElse: StoreSecretFailure.new,
+  );
+
   /// Forgets the cleanup of [walletId] owed for [generation], and only that
   /// one: a later removal of the same wallet keeps its own.
   Future<Result<void, SecretFailure>> nativeCleanupDone(
@@ -880,6 +917,12 @@ const _walletColumns =
 
 final class _InvalidRegistration implements Exception {
   const _InvalidRegistration();
+}
+
+/// A cleanup of the wallet's previous incarnation is running: the
+/// registration is refused as a storage failure and may be retried.
+final class _CleanupRunning implements Exception {
+  const _CleanupRunning();
 }
 
 /// A descriptor without its checksum, the form two copies of one public

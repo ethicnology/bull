@@ -64,6 +64,11 @@ class PendingNativeCleanups extends Table {
   TextColumn get network => text()();
   IntColumn get generation => integer()();
 
+  /// Taken by the cleanup that is deleting this incarnation now. A
+  /// registration of the wallet supersedes an unclaimed cleanup and waits out
+  /// a claimed one; a start reclaims what a stopped process left claimed.
+  BoolColumn get claimed => boolean().withDefault(const Constant(false))();
+
   @override
   Set<Column> get primaryKey => {walletId};
 }
