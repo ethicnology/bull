@@ -955,18 +955,23 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     // A registration never adopts an incarnation a removal owes a cleanup:
     // that one is deleted first and the wallet starts a new generation, so
     // the registration's outcome never depends on the cleanup's progress.
-    final owed = <NativeCleanup>[
-      if (_cleanups case final cleanups?)
-        for (final cleanup in _value(await cleanups.pending()))
-          if (cleanup.key == key) cleanup,
-    ];
+    final owed = <NativeCleanup>[];
+    if (_cleanups case final cleanups?) {
+      for (final cleanup in _value(await cleanups.pending())) {
+        if (cleanup.key != key) continue;
+        if (cleanup.generation != unresolvedNativeGeneration) {
+          owed.add(cleanup);
+          continue;
+        }
+        // An unresolved cleanup names no incarnation: it never rebuilds the
+        // wallet now listed, and goes before any generation is created, so
+        // it can never be read as one created after it.
+        _value(await cleanups.done(cleanup));
+      }
+    }
     if (state != null &&
         state.lifecycle == WalletLifecycle.active &&
-        owed.any(
-          (cleanup) =>
-              cleanup.generation == state?.stamp.generation ||
-              cleanup.generation == unresolvedNativeGeneration,
-        )) {
+        owed.any((cleanup) => cleanup.generation == state?.stamp.generation)) {
       _value(
         await services.writer.delete(
           key,
