@@ -8,7 +8,7 @@ import 'package:primitives/primitives.dart';
 import 'package:secrets/custody.dart';
 import 'package:secrets/secrets.dart';
 import 'package:secrets/src/public/secrets_inventory.dart'
-    show SeedDeletion, viewCustodyOf;
+    show SeedDeletion, SeedDeletionClaim, viewCustodyOf;
 import 'package:secrets/storage.dart';
 
 import 'support/view_fixture.dart';
@@ -121,9 +121,15 @@ void _suite() {
     expect(ok(await second.secrets.fetch(seed)).id, seed);
   });
 
-  test('a registration on another connection after the decision is refused '
-      'as for absent words, and a stop before the keystore deletion is '
-      'finished at the next opening', () async {
+  Future<bool> stored() async => ok(
+    await first.secrets.contains(words: _words, language: Language.english),
+  );
+
+  Future<int> pendingRows() =>
+      fixture.count('SELECT COUNT(*) AS n FROM pending_seed_deletions');
+
+  test('words proved on another connection after the decision supersede a '
+      'deletion not yet running', () async {
     final seed = await first.takeWords();
     final decided = ok(
       await viewCustodyOf(first.inventory)
@@ -132,24 +138,60 @@ void _suite() {
     expect(decided, SeedDeletion.pending);
     second.authority.grant('b');
     await second.takeWords();
+    ok(await second.inventory.registerWallet(_wallet(seed)));
+    await first.references.finishPendingDeletions();
+    expect(await stored(), isTrue);
+    expect(await pendingRows(), 0);
+    expect(ok(await second.secrets.fetch(seed)).id, seed);
+  });
+
+  test('a running deletion reads as absent, and one stopped after its claim '
+      'is finished under the lease at the next start', () async {
+    final seed = await first.takeWords();
+    ok(
+      await viewCustodyOf(first.inventory)
+          .decide(seed, referencedElsewhere: false),
+    );
+    // The process claims the deletion, then stops before the words go.
+    await fixture.sql(['UPDATE pending_seed_deletions SET claimed = 1']);
+    second.authority.grant('b');
+    await second.takeWords();
     expect(
       (await second.inventory.registerWallet(_wallet(seed)) as Err).failure,
       isA<SecretNotFoundFailure>(),
     );
-    // The process stops before the words are deleted; the next opening
-    // finishes the deletion.
     await first.inventory.close();
     first = await _Connection.open(fixture, evidence);
+    await first.references.finishPendingDeletions();
+    expect(await stored(), isFalse);
+    expect(await pendingRows(), 0);
+  });
+
+  test('a delayed run never deletes words registered again after another run '
+      'finished', () async {
+    final seed = await first.takeWords();
+    ok(
+      await viewCustodyOf(first.inventory)
+          .decide(seed, referencedElsewhere: false),
+    );
     expect(
       ok(
-        await first.secrets.contains(words: _words, language: Language.english),
+        await viewCustodyOf(first.inventory)
+            .finishDeletion(seed, reclaim: false),
       ),
-      isFalse,
+      SeedDeletionClaim.claimed,
     );
+    second.authority.grant('b');
+    await second.takeWords();
+    ok(await second.inventory.registerWallet(_wallet(seed)));
     expect(
-      await fixture.count('SELECT COUNT(*) AS n FROM pending_seed_deletions'),
-      0,
+      ok(
+        await viewCustodyOf(second.inventory)
+            .finishDeletion(seed, reclaim: false),
+      ),
+      SeedDeletionClaim.gone,
     );
+    expect(ok(await second.secrets.fetch(seed)).id, seed);
   });
 
   test('a view that deleted a seed does not regain it when another view '
