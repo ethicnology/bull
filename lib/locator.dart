@@ -433,6 +433,14 @@ class AppLocator {
       ViewsFeature.mount(
         inventory: inventory,
         enabled: multiViewSupported,
+        readRouteAccess: (context) {
+          final settings = Settings.readEnvironment(context);
+          return (
+            isSuperuser: settings.isSuperuser,
+            isDevModeEnabled: settings.isDevModeEnabled,
+          );
+        },
+        gateClosedRedirectPath: WalletRoute.walletHome.path,
         onBackUp: BackupsNavigation.open,
       ),
     );
