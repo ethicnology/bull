@@ -76,8 +76,13 @@ final class FakeSwapStore implements SwapStore {
   Result<List<Swap>, SwapsFailure> ongoingOutcome;
   final List<String?> ongoingQueries = [];
 
+  /// Runs, awaited, when the deletion checks ongoing swaps: a test can end
+  /// or replace the session between the wallet read and its removal.
+  Future<void> Function()? beforeOngoing;
+
   @override
   Future<Result<List<Swap>, SwapsFailure>> ongoing({String? walletId}) async {
+    await beforeOngoing?.call();
     ongoingQueries.add(walletId);
     return ongoingOutcome;
   }

@@ -61,6 +61,7 @@ void _suite() {
     bool nativeFails = false,
     bool lockMidway = false,
     bool generationUnreadable = false,
+    bool reopenBeforeRemoval = false,
   }) async {
     final directory = await Directory.systemTemp.createTemp('delete-views-');
     FakeSecureStoragePlatform().install();
@@ -101,7 +102,15 @@ void _suite() {
       final usecase = DeleteWalletUsecase(
         inventory: inventory.inventory,
         native: native,
-        swaps: FakeSwapStore(),
+        swaps: FakeSwapStore()
+          ..beforeOngoing = reopenBeforeRemoval
+              ? () async {
+                  // The session is replaced between the default check and
+                  // the removal.
+                  await inventory.inventory.lock();
+                  final _ = await inventory.inventory.authenticate('');
+                }
+              : null,
         orders: orders,
         references: SeedReferences.forInventory(
           inventory.inventory,
@@ -200,5 +209,12 @@ void _suite() {
     ]);
     expect(unreadable.nativeDeleted, isEmpty);
     expect(owed, [unresolvedNativeGeneration]);
+  });
+
+  test('a session replaced before the removal aborts the deletion', () async {
+    final replaced = await scenario(shared: false, reopenBeforeRemoval: true);
+    expect(replaced.visible.first, isFalse);
+    expect(replaced.nativeDeleted, isEmpty);
+    expect(replaced.visible[1], id, reason: 'the wallet is still listed');
   });
 }
