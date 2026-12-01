@@ -8,7 +8,8 @@ import 'package:signers/storage.dart';
 import 'package:swaps/order_swaps.dart';
 import 'package:swaps/swaps.dart';
 import 'package:sync/sync.dart' show WalletKey;
-import 'package:sync/write.dart' show WalletNativeLifecycle;
+import 'package:sync/write.dart'
+    show WalletNativeLifecycle, unresolvedNativeGeneration;
 
 import 'wallet_details_failure.dart';
 
@@ -147,10 +148,10 @@ class DeleteWalletUsecase {
     switch (await _native.generation(key)) {
       case Ok(:final value):
         generation = value;
-      case Err(:final failure):
-        return Err(
-          WalletDetailsUnavailableFailure('native: ${failure.logCode}'),
-        );
+      case Err():
+        // Unreadable now: the cleanup is recorded unresolved and the runtime
+        // resolves its generation when it runs it, at the latest at start.
+        generation = unresolvedNativeGeneration;
     }
     final WalletRemoval removal;
     switch (await _removeRow(key, nativeGeneration: generation)) {
@@ -159,7 +160,9 @@ class DeleteWalletUsecase {
       case Err(:final failure):
         return Err(failure);
     }
-    if (removal == WalletRemoval.rowDeleted && generation != null) {
+    if (removal == WalletRemoval.rowDeleted &&
+        generation != null &&
+        generation != unresolvedNativeGeneration) {
       if (await _native.delete(key, generation: generation) case Err()) {
         log.warning('Wallet native cleanup deferred reason=native');
       }
