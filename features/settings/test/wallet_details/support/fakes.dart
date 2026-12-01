@@ -1,5 +1,5 @@
 import 'package:primitives/primitives.dart'
-    show Failure, Fingerprint, Ok, Result;
+    show Err, Failure, Fingerprint, Ok, Result;
 import 'package:secrets/secrets.dart' show SeedReferencePort;
 import 'package:swaps/swaps.dart' show Swap, SwapStore, SwapsFailure;
 import 'package:sync/sync.dart' show SyncFailure, WalletKey;
@@ -34,9 +34,15 @@ final class FakeNativeLifecycle implements WalletNativeLifecycle {
   final Map<String, int> generations = {};
   final List<int?> deletedGenerations = [];
 
+  /// Set to make the generation unreadable.
+  SyncFailure? generationFailure;
+
   @override
   Future<Result<int?, SyncFailure>> generation(WalletKey key) async =>
-      Ok(generations[key.id]);
+      switch (generationFailure) {
+        final failure? => Err(failure),
+        null => Ok(generations[key.id]),
+      };
 
   @override
   Future<Result<void, SyncFailure>> catalogDeleted(WalletKey key) async {

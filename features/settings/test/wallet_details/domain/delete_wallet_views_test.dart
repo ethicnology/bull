@@ -11,6 +11,7 @@ import 'package:settings/src/wallet_details/domain/delete_wallet_usecase.dart';
 import 'package:signers/signers.dart' show SignerDevice;
 import 'package:swaps/order_swaps.dart';
 import 'package:sync/sync.dart' show SyncStorageFailure, WalletKey;
+import 'package:sync/write.dart' show unresolvedNativeGeneration;
 
 import '../support/fakes.dart';
 import '../support/inventory.dart';
@@ -45,6 +46,8 @@ void _suite() {
 
   /// Deletes the watch-only wallet [id] from the view in use, with or without
   /// view U also listing it. Returns what the user sees and what was deleted.
+  List<int>? owed;
+
   Future<
     ({
       List<Object?> visible,
@@ -57,6 +60,7 @@ void _suite() {
     required bool shared,
     bool nativeFails = false,
     bool lockMidway = false,
+    bool generationUnreadable = false,
   }) async {
     final directory = await Directory.systemTemp.createTemp('delete-views-');
     FakeSecureStoragePlatform().install();
@@ -77,6 +81,9 @@ void _suite() {
         );
       }
       final native = FakeNativeLifecycle()..generations[id] = 7;
+      if (generationUnreadable) {
+        native.generationFailure = const SyncStorageFailure();
+      }
       if (lockMidway) {
         // The session ends after the removal, before the per-view cleanup.
         native.catalogDeletedOutcome = (_) {
@@ -108,6 +115,10 @@ void _suite() {
         signerDevices: inventory.devices,
       );
       final result = await usecase.execute(id);
+      owed = switch (await inventory.inventory.pendingNativeCleanups()) {
+        Ok(:final value) => [for (final row in value) row.generation],
+        Err() => null,
+      };
       final found = await inventory.inventory.findWallet(id);
       final device = await inventory.devices.read(id);
       return (
@@ -174,5 +185,20 @@ void _suite() {
     expect(ended.device, SignerDevice.ledgerNanoX);
     final alone = await scenario(shared: false);
     expect(alone.device, isNull);
+  });
+
+  test('an unreadable native generation is recorded for the runtime to '
+      'resolve, and the deletion completes', () async {
+    final unreadable = await scenario(
+      shared: false,
+      generationUnreadable: true,
+    );
+    expect(unreadable.visible, [
+      true,
+      null,
+      [id],
+    ]);
+    expect(unreadable.nativeDeleted, isEmpty);
+    expect(owed, [unresolvedNativeGeneration]);
   });
 }
