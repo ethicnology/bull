@@ -621,9 +621,19 @@ final class SecretsInventory implements WalletInventory {
 
   /// Takes the wallet out of the view in use. Its row is deleted only when no
   /// other view lists it; the outcome is the same either way.
+  ///
+  /// [beforeRowDeleted] runs only when the row is about to be deleted, before
+  /// it is, so per-wallet state the caller owns (a native store) goes with the
+  /// row and never under a view that still lists it. With one view it always
+  /// runs. A failure leaves the wallet listed. It must not call back into this
+  /// inventory.
   @useResult
-  Future<Result<void, SecretFailure>> removeWallet(String id) => _inSession(
-    (_, view) => _wallets.remove(view: view, id: id),
+  Future<Result<void, SecretFailure>> removeWallet(
+    String id, {
+    Future<Result<void, SecretFailure>> Function()? beforeRowDeleted,
+  }) => _inSession(
+    (_, view) =>
+        _wallets.remove(view: view, id: id, beforeRowDeleted: beforeRowDeleted),
     preserveCommittedCommand: true,
   );
 
