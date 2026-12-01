@@ -219,6 +219,16 @@ final class SecretsNativeCleanups implements NativeCleanupPort {
       };
 
   @override
+  Future<Result<bool, SyncFailure>> claim(
+    NativeCleanup cleanup, {
+    required bool reclaim,
+  }) async => (await _inventory.claimNativeCleanup(
+    cleanup.key.id,
+    cleanup.generation,
+    reclaim: reclaim,
+  )).mapErr((_) => const SyncStorageFailure());
+
+  @override
   Future<Result<void, SyncFailure>> done(NativeCleanup cleanup) async =>
       (await _inventory.nativeCleanupDone(
         cleanup.key.id,

@@ -16,6 +16,15 @@ abstract interface class NativeCleanupPort {
   @useResult
   Future<Result<List<NativeCleanup>, SyncFailure>> pending();
 
+  /// Takes [cleanup] before running it: false when it is gone, superseded by
+  /// a registration of the wallet, or held by another run. [reclaim] takes a
+  /// claim a stopped run left; only a start passes it.
+  @useResult
+  Future<Result<bool, SyncFailure>> claim(
+    NativeCleanup cleanup, {
+    required bool reclaim,
+  });
+
   /// The cleanup ran, or its generation is already gone.
   @useResult
   Future<Result<void, SyncFailure>> done(NativeCleanup cleanup);

@@ -776,14 +776,19 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
         continue;
       }
       try {
-        await _cleanUp(cleanup);
+        await _cleanUp(cleanup, reclaim: true);
       } on Exception {
         log.warning('Native cleanup deferred network=${cleanup.key.network}');
       }
     }
   }
 
-  Future<void> _cleanUp(NativeCleanup cleanup) async {
+  /// Runs [cleanup] only once it holds its claim, so a registration of the
+  /// wallet that superseded it, or another run, wins without a tombstone.
+  Future<void> _cleanUp(NativeCleanup cleanup, {bool reclaim = false}) async {
+    if (_cleanups case final cleanups?) {
+      if (!_value(await cleanups.claim(cleanup, reclaim: reclaim))) return;
+    }
     final services = await _services;
     final result = await services.writer.delete(
       cleanup.key,
