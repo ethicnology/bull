@@ -46,9 +46,18 @@ void _suite() {
   /// Deletes the watch-only wallet [id] from the view in use, with or without
   /// view U also listing it. Returns what the user sees and what was deleted.
   Future<
-    ({List<Object?> visible, List<WalletKey> nativeDeleted, Object? device})
+    ({
+      List<Object?> visible,
+      List<WalletKey> nativeDeleted,
+      List<int?> generations,
+      Object? device,
+    })
   >
-  scenario({required bool shared, bool nativeFails = false}) async {
+  scenario({
+    required bool shared,
+    bool nativeFails = false,
+    bool lockMidway = false,
+  }) async {
     final directory = await Directory.systemTemp.createTemp('delete-views-');
     FakeSecureStoragePlatform().install();
     final secrets = Secrets(
@@ -67,7 +76,14 @@ void _suite() {
           walletId: id,
         );
       }
-      final native = FakeNativeLifecycle();
+      final native = FakeNativeLifecycle()..generations[id] = 7;
+      if (lockMidway) {
+        // The session ends after the removal, before the per-view cleanup.
+        native.catalogDeletedOutcome = (_) {
+          final _ = inventory.inventory.lock();
+          return const Ok(null);
+        };
+      }
       if (nativeFails) {
         native.deleteOutcome = (_) => const Err(SyncStorageFailure());
       }
@@ -104,6 +120,7 @@ void _suite() {
           native.catalogDeletedKeys.map((key) => key.id).toList(),
         ],
         nativeDeleted: List.of(native.deleted),
+        generations: List.of(native.deletedGenerations),
         device: switch (device) {
           Ok(:final value) => value,
           Err() => 'unreadable',
@@ -144,5 +161,18 @@ void _suite() {
       [id],
     ]);
     expect(shared.visible, alone.visible);
+  });
+
+  test('the native cleanup names the incarnation the removal saw', () async {
+    final alone = await scenario(shared: false);
+    expect(alone.generations, [7]);
+  });
+
+  test('a session that ends mid-deletion leaves the signer association of '
+      'whichever view comes next alone', () async {
+    final ended = await scenario(shared: false, lockMidway: true);
+    expect(ended.device, SignerDevice.ledgerNanoX);
+    final alone = await scenario(shared: false);
+    expect(alone.device, isNull);
   });
 }
