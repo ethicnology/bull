@@ -3,6 +3,7 @@ import 'package:primitives/primitives.dart';
 import '../data/view_format.dart' show multiViewSupported;
 import '../domain/failures.dart';
 import '../domain/inventory_backup_verification.dart';
+import '../domain/session_authority.dart' show SessionToken;
 import 'parent_custody_admission.dart';
 import 'secrets.dart';
 import 'secrets_inventory.dart'
@@ -68,6 +69,7 @@ class SeedReferences {
     Secrets secrets,
     Fingerprint parent, {
     bool reconcileBeforeDelete = false,
+    SessionToken? session,
   }) => admission.runExclusive(parent, (lease) async {
     final ParentCustodyState state;
     switch (lease.readState()) {
@@ -79,7 +81,7 @@ class SeedReferences {
     if (state != ParentCustodyState.ready && !reconcileBeforeDelete) {
       return const Err(ParentCustodyStateFailure());
     }
-    switch (await _custody()) {
+    switch (await _custody(session: session)) {
       case Ok(:final value) when value.contains(parent):
         return const Err(ParentCustodyReferencedFailure());
       case Err():
@@ -129,7 +131,11 @@ class SeedReferences {
         case Err():
           return const Err(ParentCustodyInventoryFailure());
       }
-      switch (await view.decide(parent, referencedElsewhere: elsewhere)) {
+      switch (await view.decide(
+        parent,
+        referencedElsewhere: elsewhere,
+        session: session,
+      )) {
         case Ok(value: SeedDeletion.left):
           return const Ok(null);
         case Ok(value: SeedDeletion.pending):
@@ -201,13 +207,14 @@ class SeedReferences {
   /// refuse what this view does.
   Future<Result<Set<Fingerprint>, Failure>> _custody({
     _Scope scopedTo = _Scope.viewInUse,
+    SessionToken? session,
   }) async {
     final fingerprints = <Fingerprint>{};
     final view = scopedTo == _Scope.viewInUse ? _view : null;
     try {
       Set<Fingerprint>? held;
       if (view != null) {
-        switch (await view.held()) {
+        switch (await view.held(session: session)) {
           case Ok(:final value):
             held = value;
           case Err():
@@ -218,7 +225,7 @@ class SeedReferences {
         _owners,
       ).indexed) {
         final read = index == 0 && view != null
-            ? view.listed()
+            ? view.listed(session: session)
             : owner.getCustodyFingerprints();
         switch (await read) {
           case Ok(:final value):
