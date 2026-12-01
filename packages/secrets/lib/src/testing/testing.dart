@@ -11,4 +11,4 @@ export 'exchange_keychain_probe.dart' show ExchangeKeychainProbe;
 export 'legacy_exchange_keychain_fixture.dart'
     show LegacyExchangeKeychainFixture;
 export 'unlocked_session_authority.dart'
-    show openViewForTesting, unlockedSessionAuthority;
+    show lockForTesting, openViewForTesting, unlockedSessionAuthority;

@@ -11,7 +11,10 @@ import '../domain/session_authority.dart';
 /// backup facts and labels: a store keys them with [key] and reads back only
 /// keys it [owns]. The first view, and every view of a build that supports
 /// one, keeps the bare id, so a single-view installation stores exactly what
-/// it stored before. While locked no view is in use and the bare id is used.
+/// it stored before. With several views and none in use, while locked, the
+/// scope owns nothing: reads find nothing and writes land where no view
+/// reads, so a late step of an operation can never reach the first view's
+/// properties.
 final class WalletPropertyScope {
   final SessionAuthority? _authority;
   final bool _multiView;
@@ -49,24 +52,31 @@ final class WalletPropertyScope {
   /// Separates a view from the id it scopes. Never part of an id.
   static const separator = '\u001f';
 
+  /// Keys of a build with several views while no view is in use: no view
+  /// owns them.
+  static const _locked = '$separator$separator';
+
   String? get _prefix {
+    if (!_multiView) return null;
     final view = _view ?? _authority?.current?.activeView;
-    if (!_multiView || view == null || view == defaultViewId) return null;
+    if (view == null) return _locked;
+    if (view == defaultViewId) return null;
     return '$view$separator';
   }
 
   /// The key of [id], a wallet id or a seed fingerprint, for the view in use.
   String key(String id) => '${_prefix ?? ''}$id';
 
-  /// Whether [key] belongs to the view in use.
+  /// Whether [key] belongs to the view in use. Nothing does while locked.
   bool owns(String key) => switch (_prefix) {
     null => !key.contains(separator),
+    _locked => false,
     final prefix => key.startsWith(prefix),
   };
 
   /// The id a key [owns] stands for, without the view in use.
   String idOf(String key) {
-    final index = key.indexOf(separator);
+    final index = key.lastIndexOf(separator);
     return index < 0 ? key : key.substring(index + separator.length);
   }
 

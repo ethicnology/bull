@@ -39,6 +39,35 @@ class WalletMembers extends Table {
   Set<Column> get primaryKey => {viewId, walletId};
 }
 
+/// A seed whose words are being deleted. Written in the same transaction as
+/// the decision that nothing holds it any more, so no view can take it before
+/// the keystore entry is gone; replayed at the next opening if the process
+/// stopped in between.
+class PendingSeedDeletions extends Table {
+  @internal
+  PendingSeedDeletions();
+
+  TextColumn get fingerprint => text()();
+
+  @override
+  Set<Column> get primaryKey => {fingerprint};
+}
+
+/// Native state of a deleted wallet row still to delete: the incarnation the
+/// removal saw, written in the same transaction as the row deletion, so a
+/// cleanup replayed after a stop never reaches a later import of the wallet.
+class PendingNativeCleanups extends Table {
+  @internal
+  PendingNativeCleanups();
+
+  TextColumn get walletId => text()();
+  TextColumn get network => text()();
+  IntColumn get generation => integer()();
+
+  @override
+  Set<Column> get primaryKey => {walletId};
+}
+
 class Derivations extends Table {
   @internal
   Derivations();
@@ -148,6 +177,8 @@ class AccessState extends Table {
   tables: [
     Wallets,
     WalletMembers,
+    PendingSeedDeletions,
+    PendingNativeCleanups,
     Derivations,
     Credentials,
     CredentialSkips,

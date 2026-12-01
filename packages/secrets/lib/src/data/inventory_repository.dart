@@ -13,6 +13,7 @@ import 'backup_guard.dart';
 import 'boundary.dart';
 import 'secrets_database.dart';
 import 'secrets_database.drift.dart';
+import 'view_administration_repository.dart' show seedDeletionPending;
 import 'view_format.dart' show multiViewSupported;
 import 'wallet_registration_mapper.dart';
 
@@ -162,9 +163,10 @@ final class InventoryRepository {
   /// A recipient key is the x-only public key of an extended public key in the
   /// descriptor, the way the BIP138 binding extracts it: the descriptor's text,
   /// its checksum, its script and its derivation do not matter. A wallet is
-  /// exclusive only if no other view lists it and none of its keys is carried by another wallet of the network,
-  /// in any view. Only [view]'s own wallets are returned: nothing of another
-  /// view, descriptor or identifier, ever leaves.
+  /// exclusive only if no other view lists it and none of its keys is carried
+  /// by another wallet, in any view; with several views both are judged among
+  /// this view's wallets only. Only [view]'s own wallets are returned: nothing
+  /// of another view, descriptor or identifier, ever leaves.
   Future<Result<List<BackupCandidate>, SecretFailure>> backupCandidates(
     String view,
     BitcoinNetwork network,
@@ -190,11 +192,19 @@ final class InventoryRepository {
           },
         )
         .get();
-    // Holders are compared across every network and every view: a network only
-    // filters which wallets are reported, never who else carries a key.
+    // Holders are compared across every network: a network only filters
+    // which wallets are reported, never who else carries a key. With several
+    // views only this view's wallets are compared, so the verdict never tells
+    // whether a view the session did not open holds the same key.
+    final compared = multiViewSupported
+        ? [
+            for (final row in rows)
+              if (row.read<int>('visible') == 1) row,
+          ]
+        : rows;
     final extracted = <String, ({Set<String> keys, bool complete})>{};
     final owners = <String, Set<String>>{};
-    for (final row in rows) {
+    for (final row in compared) {
       final id = row.read<String>('id');
       final external = extractRecipientKeys(
         row.read<String>('external_descriptor'),
@@ -219,7 +229,7 @@ final class InventoryRepository {
           BackupCandidate(
             walletId: row.read<String>('id'),
             exclusive: _isExclusive(
-              views: row.read<int>('views'),
+              views: multiViewSupported ? 1 : row.read<int>('views'),
               extraction: extracted[row.read<String>('id')],
               owners: owners,
             ),
@@ -511,7 +521,7 @@ final class InventoryRepository {
     required BackupGuard guard,
     bool secretProven = true,
     Set<Fingerprint> backedUp = const {},
-    Future<Result<void, SecretFailure>> Function(bool existingSecretMember)?
+    Future<Result<void, Failure>> Function(bool existingSecretMember)?
     prepareProperties,
   }) async {
     SecretFailure? refused;
@@ -536,6 +546,12 @@ final class InventoryRepository {
             secret != null &&
             known == null &&
             !secretProven) {
+          refused = secretNotInViewFailure;
+          return false;
+        }
+        // Words pending deletion are gone for every view: a registration
+        // reads as one for a seed that is not stored.
+        if (secret != null && await seedDeletionPending(_database, secret)) {
           refused = secretNotInViewFailure;
           return false;
         }
@@ -710,13 +726,17 @@ final class InventoryRepository {
   /// membership of it; the seed membership stays either way. The visible
   /// outcome is the same; [WalletRemoval] tells the caller whether state it
   /// keeps per wallet row (a native store) may go too, after this commit.
+  ///
+  /// With [nativeGeneration], a row deletion also records, in the same
+  /// transaction, that native state of that generation is owed a cleanup.
   Future<Result<WalletRemoval, SecretFailure>> remove({
     required String view,
     required String id,
+    int? nativeGeneration,
   }) => boundary(
     () => guardedTransaction(_database, () async {
       await serializeInventoryWrites(_database);
-      await _requireWallet(view, id);
+      final wallet = await _requireWallet(view, id);
       await (_database.delete(_database.walletMembers)..where(
             (member) => member.viewId.equals(view) & member.walletId.equals(id),
           ))
@@ -728,9 +748,56 @@ final class InventoryRepository {
       await (_database.delete(
         _database.wallets,
       )..where((wallet) => wallet.id.equals(id))).go();
+      if (nativeGeneration != null) {
+        await _database
+            .into(_database.pendingNativeCleanups)
+            .insertOnConflictUpdate(
+              PendingNativeCleanupsCompanion.insert(
+                walletId: id,
+                network: wallet.network,
+                generation: nativeGeneration,
+              ),
+            );
+      }
       return WalletRemoval.rowDeleted;
     }, catalogueChanged: (_) => true),
     orElse: TrashSecretFailure.new,
+  );
+
+  /// Native cleanups owed by removed rows.
+  Future<
+    Result<
+      List<({String walletId, String network, int generation})>,
+      SecretFailure
+    >
+  >
+  pendingNativeCleanups() => boundary(
+    () async => [
+      for (final row
+          in await _database.select(_database.pendingNativeCleanups).get())
+        (
+          walletId: row.walletId,
+          network: row.network,
+          generation: row.generation,
+        ),
+    ],
+    orElse: FetchSecretFailure.new,
+  );
+
+  /// Forgets the cleanup of [walletId] owed for [generation], and only that
+  /// one: a later removal of the same wallet keeps its own.
+  Future<Result<void, SecretFailure>> nativeCleanupDone(
+    String walletId,
+    int generation,
+  ) => boundary(
+    () =>
+        (_database.delete(_database.pendingNativeCleanups)..where(
+              (row) =>
+                  row.walletId.equals(walletId) &
+                  row.generation.equals(generation),
+            ))
+            .go(),
+    orElse: StoreSecretFailure.new,
   );
 
   Future<bool> _hasMembership(String view, String id) async =>

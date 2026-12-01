@@ -26,12 +26,11 @@ Future<bool> hasLastViewColumn(SecretsDatabase database) async {
   return column.isNotEmpty;
 }
 
-/// Whether the file keeps a failure counter per credential and a membership
-/// per listed wallet. Development files written before them kept one counter
-/// for the whole installation and wallet properties on the wallet row; schema
-/// v1 is unpublished, so such a file is refused, never adapted, and the
-/// development install is reset.
-Future<bool> hasCredentialCounters(SecretsDatabase database) async {
+/// Whether the file has the current v1 shape: a failure counter per
+/// credential, a membership per listed wallet and the pending-deletion
+/// records. Development files written before them are refused, never adapted:
+/// schema v1 is unpublished, so the development install is reset.
+Future<bool> hasCurrentV1Shape(SecretsDatabase database) async {
   final rows = await database.customSelect('''
       SELECT
         EXISTS (SELECT 1 FROM pragma_table_info('credentials')
@@ -39,11 +38,15 @@ Future<bool> hasCredentialCounters(SecretsDatabase database) async {
         EXISTS (SELECT 1 FROM sqlite_master
                 WHERE type = 'table' AND name = 'credential_skips') AS skips,
         EXISTS (SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'wallet_members') AS members
+                WHERE type = 'table' AND name = 'wallet_members') AS members,
+        EXISTS (SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'pending_native_cleanups')
+          AS cleanups
       ''').getSingle();
   return rows.read<int>('counters') == 1 &&
       rows.read<int>('skips') == 1 &&
-      rows.read<int>('members') == 1;
+      rows.read<int>('members') == 1 &&
+      rows.read<int>('cleanups') == 1;
 }
 
 /// Adds `last_view_id` once, only when missing, under the admission the

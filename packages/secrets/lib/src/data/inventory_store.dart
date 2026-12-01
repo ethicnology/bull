@@ -73,7 +73,7 @@ final class InventoryStore {
           await selected
               .customSelect('SELECT 1 FROM access_state LIMIT 1')
               .get();
-          if (!await hasCredentialCounters(selected)) {
+          if (!await hasCurrentV1Shape(selected)) {
             return const Err(
               DatabaseFileUnavailable(DatabaseFileProblem.schemaMismatch),
             );

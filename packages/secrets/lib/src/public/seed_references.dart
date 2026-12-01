@@ -6,7 +6,12 @@ import '../domain/inventory_backup_verification.dart';
 import 'parent_custody_admission.dart';
 import 'secrets.dart';
 import 'secrets_inventory.dart'
-    show SecretsInventory, ViewCustody, custodyReferencesOf, viewCustodyOf;
+    show
+        SecretsInventory,
+        SeedDeletion,
+        ViewCustody,
+        custodyReferencesOf,
+        viewCustodyOf;
 import 'seed_reference_port.dart';
 
 class SeedReferences {
@@ -111,8 +116,11 @@ class SeedReferences {
     }
     if (_view case final view?) {
       // Never delete words anything else still holds: another view, opened
-      // or not, a wallet row, or another owner. The view in use then only
-      // leaves the seed, and reads the same outcome as a deletion.
+      // or not, a wallet row, or another owner. The view in use leaves the
+      // seed either way, so leaving reads like a deletion. When nothing holds
+      // it, the decision records it as pending deletion in the same
+      // transaction: no view can take it before its words are gone, and a
+      // stop before then is finished at the next opening.
       final bool elsewhere;
       switch (await _custody(scopedTo: _Scope.installation)) {
         case Ok(:final value):
@@ -120,14 +128,22 @@ class SeedReferences {
         case Err():
           return const Err(ParentCustodyInventoryFailure());
       }
-      switch (await view.leaveIfHeld(parent, referencedElsewhere: elsewhere)) {
-        case Ok(value: true):
+      switch (await view.decide(parent, referencedElsewhere: elsewhere)) {
+        case Ok(value: SeedDeletion.left):
           return const Ok(null);
-        case Ok():
+        case Ok(value: SeedDeletion.pending):
           break;
         case Err():
           return const Err(ParentCustodyDeletionFailure());
       }
+      if (lease.markDeleting() case Err(:final failure)) return Err(failure);
+      if (await view.finishDeletion(parent) case Err()) {
+        return const Err(ParentCustodyDeletionFailure());
+      }
+      if (lease.markDeleted() case Err()) {
+        return const Err(ParentCustodyDeletionFailure());
+      }
+      return const Ok(null);
     }
     if (lease.markDeleting() case Err(:final failure)) return Err(failure);
     if (await secrets.trash(parent) case Err()) {

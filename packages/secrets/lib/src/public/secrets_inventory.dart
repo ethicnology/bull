@@ -20,6 +20,8 @@ import 'package:secrets/src/data/data.dart'
 import '../data/access_repository.dart';
 import '../data/ark_notify_policy.dart';
 import '../data/backup_guard.dart';
+import '../data/secret_repository.dart' show SecretRepository;
+import '../data/secrets_database.dart' show SecretsDatabase;
 import '../data/boundary.dart' show boundary;
 import '../data/credential_ledger.dart';
 import '../data/derivation_repository.dart';
@@ -31,6 +33,7 @@ import '../data/ready_inventory_store.dart';
 import '../data/view_administration_repository.dart';
 import '../data/view_format.dart' show multiViewSupported;
 export '../data/ready_inventory_store.dart' show inventoryReadinessFailure;
+export '../data/view_administration_repository.dart' show SeedDeletion;
 import '../data/secrets_database.drift.dart' show DerivationsCompanion;
 import '../domain/access_attempt.dart';
 import '../domain/backup_candidate.dart';
@@ -106,18 +109,19 @@ final class ViewCustody {
         Err() => const Err(SeedReferencesUnavailable()),
       };
 
-  /// Leaves [parent] instead of deleting it when anything outside the view in
-  /// use still holds it: another view, opened or not, a wallet row, or
-  /// [referencedElsewhere] (another owner's reference). The view and this
-  /// session then lose it as if it were deleted. True when it left; false
-  /// means nothing holds it and the caller may delete the words.
-  Future<Result<bool, SecretFailure>> leaveIfHeld(
+  /// Takes [parent] out of the view in use and decides, in the same
+  /// transaction, whether its words may go: not while another view, opened or
+  /// not, a wallet row, or [referencedElsewhere] (another owner) still holds
+  /// it. Either way the view and this session lose the seed. When nothing
+  /// holds it, it is recorded as pending deletion and [finishDeletion] must
+  /// follow.
+  Future<Result<SeedDeletion, SecretFailure>> decide(
     Fingerprint parent, {
     required bool referencedElsewhere,
   }) => _inventory._inSession((_, view) async {
     final token = _inventory._authority.current;
-    final left = await boundary(
-      () => leaveSeedIfHeld(
+    final decided = await boundary(
+      () => decideSeedDeletion(
         _inventory._store.database,
         view: view,
         secret: parent,
@@ -125,11 +129,33 @@ final class ViewCustody {
       ),
       orElse: StoreSecretFailure.new,
     );
-    if (left case Ok(value: true) when token != null) {
+    if (decided case Ok() when token != null) {
       _inventory._authority.forgetMade(token, parent);
     }
-    return left;
+    return decided;
   });
+
+  /// Deletes the words of a seed pending deletion, then its record. Safe to
+  /// repeat: an entry already gone is the wanted state.
+  Future<Result<void, SecretFailure>> finishDeletion(Fingerprint parent) =>
+      finishSeedDeletion(_inventory._store.database, parent);
+}
+
+/// Deletes [parent]'s words and then its pending record; repeating it after a
+/// stop is harmless.
+Future<Result<void, SecretFailure>> finishSeedDeletion(
+  SecretsDatabase database,
+  Fingerprint parent,
+) async {
+  if (await SecretRepository().trash(parent) case Err(:final failure)) {
+    return Err(failure);
+  }
+  return boundary(
+    () => (database.delete(
+      database.pendingSeedDeletions,
+    )..where((row) => row.fingerprint.equals(parent.hex))).go(),
+    orElse: StoreSecretFailure.new,
+  );
 }
 
 @internal
@@ -232,6 +258,9 @@ final class SecretsInventory implements WalletInventory {
           await value.close();
           return Err(inventoryReadinessFailure(failure));
         }
+        // A seed deletion decided before a stop finishes now; a keystore
+        // that cannot be written keeps the record for the next opening.
+        await _finishPendingSeedDeletions(value.database);
         final guard = BackupGuard(backupVerification, value.database);
         final ledger = CredentialLedger(value.database);
         final access = AccessRepository(value.database, guard, ledger);
@@ -261,6 +290,17 @@ final class SecretsInventory implements WalletInventory {
                 );
             }
         }
+    }
+  }
+
+  static Future<void> _finishPendingSeedDeletions(
+    SecretsDatabase database,
+  ) async {
+    final pending = await database.select(database.pendingSeedDeletions).get();
+    for (final row in pending) {
+      final parent = Fingerprint.tryParse(row.fingerprint);
+      if (parent == null) continue;
+      final _ = await finishSeedDeletion(database, parent);
     }
   }
 
@@ -638,13 +678,15 @@ final class SecretsInventory implements WalletInventory {
   /// the existing secret member and refuse a conflicting wallet identity.
   ///
   /// With several views, a locally signing wallet whose seed the view does not
-  /// hold needs the words supplied in this session. A wallet only other views
-  /// list joins this view by membership alone, with the outcome of a fresh
-  /// registration; its row is kept and the callback is not called.
+  /// hold needs the words supplied in this session, and a seed pending
+  /// deletion reads as absent. A wallet whose row other views keep joins this
+  /// view with its own name, birthday and default flag and the outcome of a
+  /// fresh registration; the row is kept and the callback runs for this view,
+  /// whose properties other stores key per view.
   @useResult
   Future<Result<void, SecretFailure>> registerWallet(
     RegisteredWallet wallet, {
-    Future<Result<void, SecretFailure>> Function(bool existingSecretMember)?
+    Future<Result<void, Failure>> Function(bool existingSecretMember)?
     prepareProperties,
   }) => _inSession(
     (_, view) => _register(wallet, view, prepareProperties),
@@ -654,7 +696,7 @@ final class SecretsInventory implements WalletInventory {
   Future<Result<void, SecretFailure>> _register(
     RegisteredWallet wallet,
     String view,
-    Future<Result<void, SecretFailure>> Function(bool existingSecretMember)?
+    Future<Result<void, Failure>> Function(bool existingSecretMember)?
     prepareProperties,
   ) async {
     final token = _authority.current;
@@ -700,12 +742,38 @@ final class SecretsInventory implements WalletInventory {
   /// outcome is the same either way. A caller deletes state it keeps per
   /// wallet row (a native store) only for [WalletRemoval.rowDeleted], after
   /// this returns; with one view the row always goes.
+  ///
+  /// [nativeGeneration] is the generation of the wallet's native state when
+  /// the caller read it: a row deletion records that cleanup durably in the
+  /// same transaction, for [pendingNativeCleanups] to replay after a stop.
   @useResult
-  Future<Result<WalletRemoval, SecretFailure>> removeWallet(String id) =>
-      _inSession(
-        (_, view) => _wallets.remove(view: view, id: id),
-        preserveCommittedCommand: true,
-      );
+  Future<Result<WalletRemoval, SecretFailure>> removeWallet(
+    String id, {
+    int? nativeGeneration,
+  }) => _inSession(
+    (_, view) =>
+        _wallets.remove(view: view, id: id, nativeGeneration: nativeGeneration),
+    preserveCommittedCommand: true,
+  );
+
+  /// Native cleanups owed by removed wallet rows, for the native runtime to
+  /// replay. They name deleted rows only and are read without a session.
+  @useResult
+  Future<
+    Result<
+      List<({String walletId, String network, int generation})>,
+      SecretFailure
+    >
+  >
+  pendingNativeCleanups() => _wallets.pendingNativeCleanups();
+
+  /// The owed cleanup of [walletId] for [generation] ran, or that generation
+  /// is already gone.
+  @useResult
+  Future<Result<void, SecretFailure>> nativeCleanupDone(
+    String walletId,
+    int generation,
+  ) => _wallets.nativeCleanupDone(walletId, generation);
 
   /// Operates on historical BIP85 children in the current foreground view.
   Bip85Derivations bip85(Secrets secrets) => Bip85Derivations._(this, secrets);

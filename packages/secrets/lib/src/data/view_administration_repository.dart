@@ -10,6 +10,7 @@ import 'access_repository.dart'
 import 'backup_guard.dart';
 import 'credential_ledger.dart';
 import 'boundary.dart';
+import 'secret_repository.dart' show SecretRepository;
 import 'secrets_database.dart';
 import 'secrets_database.drift.dart';
 import 'view_format.dart' show multiViewSupported;
@@ -221,14 +222,17 @@ final class ViewAdministrationRepository {
   }
 
   /// Deletes [id] and its memberships. The last view stays, and so does a
-  /// view holding a seed that no other view in [opened] holds: whether a view
-  /// the session did not open holds it is never consulted, so the outcome
-  /// cannot tell. Wallet rows stay: removing a wallet and its native state is
-  /// the wallet deletion's, with its own checks.
+  /// view holding a seed, or listing a wallet, that no other view in [opened]
+  /// holds: whether a view the session did not open holds it is never
+  /// consulted, so the outcome cannot tell, and no wallet row is ever left
+  /// that no view can reach. Removing a wallet and its native state is the
+  /// wallet deletion's, with its own checks. A `secret:` membership with no
+  /// stored words and no wallet is a leftover and never blocks.
   Future<Result<void, SecretFailure>> delete(
     String id, {
     required Set<String> opened,
   }) async {
+    final leftovers = await _wordlessSecrets(id);
     SecretFailure? refused;
     final result = await boundary(
       () => inventoryWriteTransaction(_database, () async {
@@ -247,10 +251,12 @@ final class ViewAdministrationRepository {
         )) {
           openedOthers.addAll(await _members(view.id));
         }
-        if (members.any(
-          (member) =>
-              member.startsWith('secret:') && !openedOthers.contains(member),
-        )) {
+        final others = {...opened}..remove(id);
+        if (await _unreachableWithout(id, others) ||
+            (await _blockingSecrets(
+              members,
+              leftovers,
+            )).any((member) => !openedOthers.contains(member))) {
           refused = const ViewHoldsSecretsFailure();
           return false;
         }
@@ -334,6 +340,7 @@ final class ViewAdministrationRepository {
     required Fingerprint secret,
     required Set<String> opened,
   }) async {
+    final leftovers = await _wordlessSecrets(view);
     SecretFailure? refused;
     final result = await boundary(
       () => inventoryWriteTransaction(_database, () async {
@@ -347,7 +354,10 @@ final class ViewAdministrationRepository {
                       row.viewId.isIn(opened),
                 ))
                 .get();
-        if (others.isEmpty) {
+        final leftover = (await _blockingSecrets({member}, leftovers)).isEmpty;
+        final otherOpened = {...opened}..remove(view);
+        if ((others.isEmpty && !leftover) ||
+            await _unreachableWithout(view, otherOpened, secret: secret)) {
           refused = const ViewHoldsSecretsFailure();
           return false;
         }
@@ -358,6 +368,66 @@ final class ViewAdministrationRepository {
     final refusal = refused;
     return refusal == null ? result.map((_) {}) : Err(refusal);
   }
+
+  /// Whether [view] lists a wallet, of [secret] if given, that no view of
+  /// [others] lists: dropping its memberships would leave a row no view
+  /// reaches.
+  Future<bool> _unreachableWithout(
+    String view,
+    Set<String> others, {
+    Fingerprint? secret,
+  }) async =>
+      (await _database
+              .customSelect(
+                'SELECT 1 FROM wallet_members wm JOIN wallets w '
+                'ON w.id = wm.wallet_id WHERE wm.view_id = ? '
+                '${secret == null ? '' : 'AND w.secret_fingerprint = ? '}'
+                'AND NOT EXISTS (SELECT 1 FROM wallet_members o '
+                'WHERE o.wallet_id = wm.wallet_id AND o.view_id IN '
+                '(${List.filled(others.length, '?').join(',')}))',
+                variables: [
+                  Variable(view),
+                  if (secret != null) Variable(secret.hex),
+                  for (final other in others) Variable(other),
+                ],
+                readsFrom: {_database.walletMembers, _database.wallets},
+              )
+              .get())
+          .isNotEmpty;
+
+  /// [view]'s `secret:` memberships whose words the keystore says are not
+  /// stored. Read before the transaction; one it cannot read is not listed.
+  Future<Set<String>> _wordlessSecrets(String view) async {
+    final wordless = <String>{};
+    for (final member in await _members(view)) {
+      if (!member.startsWith('secret:')) continue;
+      final secret = Fingerprint.tryParse(member.substring(7));
+      if (secret == null) continue;
+      if (await SecretRepository().exists(secret) case Ok(value: false)) {
+        wordless.add(member);
+      }
+    }
+    return wordless;
+  }
+
+  /// The `secret:` members of [members] that hold anything: leftovers, with
+  /// no stored words and no wallet row, are dropped with the view and never
+  /// block it.
+  Future<Set<String>> _blockingSecrets(
+    Set<String> members,
+    Set<String> wordless,
+  ) async => {
+    for (final member in members)
+      if (member.startsWith('secret:') &&
+          !(wordless.contains(member) &&
+              (await (_database.select(_database.wallets)..where(
+                        (row) =>
+                            row.secretFingerprint.equals(member.substring(7)),
+                      ))
+                      .get())
+                  .isEmpty))
+        member,
+  };
 
   /// [target] takes this view's memberships of [secret]'s wallets from
   /// [source], with [source]'s properties: never a wallet of it that [source]
@@ -449,12 +519,22 @@ Future<bool> leaveSeed(
   return listed > 0 || held > 0;
 }
 
-/// Whether [secret] must outlive its deletion from [view]: another view
-/// holds it, opened or not, or a wallet row, listed by any view or by none,
-/// still references it. Then [view] only leaves it, in this same
-/// transaction, and true is returned; false means nothing holds it and the
-/// caller may delete the words.
-Future<bool> leaveSeedIfHeld(
+/// What deleting a seed from a view decided.
+enum SeedDeletion {
+  /// Something else still holds the seed: the view only left it.
+  left,
+
+  /// Nothing holds it: the view left it and its words are pending deletion.
+  pending,
+}
+
+/// Decides, in one serialized transaction, whether [secret] may lose its
+/// words, and drops [view]'s memberships of it either way. The words outlive
+/// the deletion when another view holds the seed, opened or not, a wallet row
+/// references it, or [referencedElsewhere]. Otherwise the seed is recorded as
+/// pending deletion in this same transaction, so no attach, view creation or
+/// registration can take it before the keystore entry is gone.
+Future<SeedDeletion> decideSeedDeletion(
   SecretsDatabase database, {
   required String view,
   required Fingerprint secret,
@@ -471,12 +551,28 @@ Future<bool> leaveSeedIfHeld(
   final wallets = await (database.select(
     database.wallets,
   )..where((row) => row.secretFingerprint.equals(secret.hex))).get();
-  if (holders.isEmpty && wallets.isEmpty && !referencedElsewhere) {
-    return false;
-  }
   await leaveSeed(database, view: view, secret: secret);
-  return true;
-}, catalogueChanged: (left) => left);
+  if (holders.isNotEmpty || wallets.isNotEmpty || referencedElsewhere) {
+    return SeedDeletion.left;
+  }
+  await database
+      .into(database.pendingSeedDeletions)
+      .insertOnConflictUpdate(
+        PendingSeedDeletionsCompanion.insert(fingerprint: secret.hex),
+      );
+  return SeedDeletion.pending;
+}, catalogueChanged: (_) => true);
+
+/// Whether [secret]'s words are pending deletion; such a seed reads as
+/// absent to every view.
+Future<bool> seedDeletionPending(
+  SecretsDatabase database,
+  String secret,
+) async =>
+    await (database.select(
+      database.pendingSeedDeletions,
+    )..where((row) => row.fingerprint.equals(secret))).getSingleOrNull() !=
+    null;
 
 final class _NoSuchView implements Exception {
   const _NoSuchView();
