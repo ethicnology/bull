@@ -478,6 +478,19 @@ void _suite() {
     });
   }
 
+  test('a seed deletion asked while locked is refused, not run after the '
+      'next unlock', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    ok(await first.inventory.removeWallet(_wallet(seed).id));
+    final view = present(first.authority.current).activeView;
+    first.authority.revoke();
+    final deletion = first.references.deleteUnreferenced(first.secrets, seed);
+    first.authority.grant(view);
+    expect(await deletion, isA<Err<void, ParentCustodyFailure>>());
+    expect(ok(await first.secrets.fetch(seed)).id, seed);
+  });
+
   test('a view that left a shared seed finds its words no more than after '
       'an unshared deletion', () async {
     final readings = <bool, String>{};
