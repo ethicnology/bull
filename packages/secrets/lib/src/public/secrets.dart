@@ -11,6 +11,7 @@ import 'package:meta/meta.dart';
 import 'package:primitives/primitives.dart';
 import 'package:secrets/src/crypto/crypto.dart';
 import 'package:secrets/src/data/data.dart';
+import 'package:secrets/src/data/view_format.dart' show multiViewSupported;
 import 'package:secrets/src/domain/domain.dart';
 import 'package:secrets/src/public/secret.dart';
 
@@ -192,7 +193,8 @@ final class Secrets {
 
   /// Finds an existing secret by full seed equality, including its passphrase.
   /// Does not write storage. Absence is null; unreadable custody remains Err.
-  /// Words pending deletion are absent, as everywhere else.
+  /// With several views, words the view in use may not use, another view's
+  /// or pending deletion, are absent.
   @useResult
   Future<Result<Secret?, SecretFailure>> find({
     required List<String> words,
@@ -204,9 +206,16 @@ final class Secrets {
       language: language,
       passphrase: passphrase,
     );
-    if (found case Ok(value: final info?)
-        when await _authority.isPendingDeletion(info.id)) {
-      return const Ok(null);
+    // With several views a lookup finds only what the view in use may use:
+    // words another view keeps, retained or pending deletion, read as absent
+    // as they would without that view. Importing the words is how a view
+    // takes them.
+    if (multiViewSupported) {
+      if (found case Ok(value: final info?)
+          when await _authority.isPendingDeletion(info.id) ||
+              !await _authority.mayUse(scope.token, info.id)) {
+        return const Ok(null);
+      }
     }
     return found.asyncMap(
       (info) async => info == null ? null : await _made(info, scope),

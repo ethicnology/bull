@@ -85,17 +85,22 @@ void _suite() {
     expect(await secrets.fetch(fresh), isA<Err>());
   });
 
-  test('a seed whose words the session supplies is found', () async {
+  test('another view finds no words it may not use, and takes them by '
+      'importing them', () async {
     final words = List<String>.filled(11, 'zoo') + ['wrong'];
     final imported = ok(
       await secrets.import(words: words, language: Language.english),
     );
     authority.grant('all');
     expect(await secrets.fetch(imported.id), isA<Err>());
-    final found = ok(
-      await secrets.find(words: words, language: Language.english),
+    expect(
+      ok(await secrets.find(words: words, language: Language.english)),
+      isNull,
     );
-    expect(found?.id, imported.id);
+    final taken = ok(
+      await secrets.import(words: words, language: Language.english),
+    );
+    expect(taken.id, imported.id);
     expect(ok(await secrets.fetch(imported.id)).id, imported.id);
   });
 }
