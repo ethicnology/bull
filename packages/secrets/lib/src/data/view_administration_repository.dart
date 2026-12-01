@@ -232,11 +232,11 @@ final class ViewAdministrationRepository {
     String id, {
     required Set<String> opened,
   }) async {
-    final leftovers = await _wordlessSecrets(id);
     SecretFailure? refused;
     final result = await boundary(
       () => inventoryWriteTransaction(_database, () async {
         await serializeInventoryWrites(_database);
+        final leftovers = await _wordlessSecrets(id);
         final views = await _database.select(_database.views).get();
         final target = views.where((view) => view.id == id).firstOrNull;
         if (target == null) throw const _NoSuchView();
@@ -340,11 +340,11 @@ final class ViewAdministrationRepository {
     required Fingerprint secret,
     required Set<String> opened,
   }) async {
-    final leftovers = await _wordlessSecrets(view);
     SecretFailure? refused;
     final result = await boundary(
       () => inventoryWriteTransaction(_database, () async {
         await serializeInventoryWrites(_database);
+        final leftovers = await _wordlessSecrets(view);
         final member = 'secret:${secret.hex}';
         final others =
             await (_database.select(_database.viewMembers)..where(
@@ -396,7 +396,9 @@ final class ViewAdministrationRepository {
           .isNotEmpty;
 
   /// [view]'s `secret:` memberships whose words the keystore says are not
-  /// stored. Read before the transaction; one it cannot read is not listed.
+  /// stored, read under the transaction's write lock so no registration of the
+  /// seed can land between this read and the decision; one it cannot read is
+  /// not listed.
   Future<Set<String>> _wordlessSecrets(String view) async {
     final wordless = <String>{};
     for (final member in await _members(view)) {
