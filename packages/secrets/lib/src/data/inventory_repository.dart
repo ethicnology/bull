@@ -666,45 +666,76 @@ final class InventoryRepository {
   /// wallet loses this view's membership and a wallet of a seed is hidden from
   /// it. The outcome is the same either way. The seed membership stays, as it
   /// does when the row goes.
+  ///
+  /// [beforeRowDeleted] runs only when the row is about to go, before it does,
+  /// so state other members keep per wallet goes with the row and never under
+  /// a view that still lists it. Its failure leaves everything in place.
   Future<Result<void, SecretFailure>> remove({
     required String view,
     required String id,
-  }) async => (await boundary(
-    () => guardedTransaction(_database, () async {
-      final wallet = await _requireWallet(view, id);
-      final public = wallet.secretFingerprint == null;
-      if (await _listedOutside(view, id)) {
-        if (public) {
-          await (_database.delete(_database.viewMembers)..where(
-                (row) =>
-                    row.viewId.equals(view) & row.member.equals('wallet:$id'),
-              ))
-              .go();
-        } else {
-          await _database
-              .into(_database.viewMembers)
-              .insertOnConflictUpdate(
-                ViewMembersCompanion.insert(viewId: view, member: 'hidden:$id'),
-              );
-        }
-        return true;
+    Future<Result<void, SecretFailure>> Function()? beforeRowDeleted,
+  }) async {
+    final decided = await boundary(() async {
+      await _requireWallet(view, id);
+      return _listedOutside(view, id);
+    }, orElse: TrashSecretFailure.new);
+    final bool listedOutside;
+    switch (decided) {
+      case Err(:final failure):
+        return Err(failure);
+      case Ok(:final value):
+        listedOutside = value;
+    }
+    if (!listedOutside && beforeRowDeleted != null) {
+      if (await beforeRowDeleted() case Err(:final failure)) {
+        return Err(failure);
       }
-      final removeWallet = _database.delete(_database.wallets)
-        ..where((wallet) => wallet.id.equals(id));
-      await removeWallet.go();
-      // Public memberships are references to this row alone. Local memberships
-      // also authorize the parent's other usages and derivations; only the
-      // views that hid this row forget it.
-      final removeMembers = _database.delete(_database.viewMembers)
-        ..where(
-          (member) =>
-              member.member.equals(public ? 'wallet:$id' : 'hidden:$id'),
-        );
-      await removeMembers.go();
-      return true;
-    }, catalogueChanged: (removed) => removed),
-    orElse: TrashSecretFailure.new,
-  )).map((_) {});
+    }
+    return (await boundary(
+      () => guardedTransaction(_database, () async {
+        final wallet = await _requireWallet(view, id);
+        final public = wallet.secretFingerprint == null;
+        // Decided before [beforeRowDeleted] ran; a change since then is not
+        // this command's to settle.
+        if (await _listedOutside(view, id) != listedOutside) {
+          throw const _InvalidRegistration();
+        }
+        if (listedOutside) {
+          if (public) {
+            await (_database.delete(_database.viewMembers)..where(
+                  (row) =>
+                      row.viewId.equals(view) & row.member.equals('wallet:$id'),
+                ))
+                .go();
+          } else {
+            await _database
+                .into(_database.viewMembers)
+                .insertOnConflictUpdate(
+                  ViewMembersCompanion.insert(
+                    viewId: view,
+                    member: 'hidden:$id',
+                  ),
+                );
+          }
+          return true;
+        }
+        final removeWallet = _database.delete(_database.wallets)
+          ..where((wallet) => wallet.id.equals(id));
+        await removeWallet.go();
+        // Public memberships are references to this row alone. Local
+        // memberships also authorize the parent's other usages and
+        // derivations; only the views that hid this row forget it.
+        final removeMembers = _database.delete(_database.viewMembers)
+          ..where(
+            (member) =>
+                member.member.equals(public ? 'wallet:$id' : 'hidden:$id'),
+          );
+        await removeMembers.go();
+        return true;
+      }, catalogueChanged: (removed) => removed),
+      orElse: TrashSecretFailure.new,
+    )).map((_) {});
+  }
 
   Future<bool> _listed(String view, String id) async =>
       (await _database

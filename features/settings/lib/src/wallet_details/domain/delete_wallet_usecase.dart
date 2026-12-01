@@ -80,10 +80,28 @@ class DeleteWalletUsecase {
     }
 
     final key = WalletKey(id: wallet.id, network: wallet.network);
-    if (await _native.delete(key) case Err(:final failure)) {
-      return Err(WalletDetailsUnavailableFailure('native: ${failure.logCode}'));
+    // The native store and the signer association belong to the wallet row,
+    // which another view may still list: they go only with the row, and the
+    // inventory says when that is. The outcome here is the same either way.
+    String? nativeFailure;
+    var rowDeleted = false;
+    final removed = await _inventory.removeWallet(
+      walletId,
+      beforeRowDeleted: () async {
+        switch (await _native.delete(key)) {
+          case Ok():
+            rowDeleted = true;
+            return const Ok(null);
+          case Err(:final failure):
+            nativeFailure = failure.logCode;
+            return const Err(StoreSecretFailure('native store'));
+        }
+      },
+    );
+    if (nativeFailure case final code?) {
+      return Err(WalletDetailsUnavailableFailure('native: $code'));
     }
-    if (await _inventory.removeWallet(walletId) case Err()) {
+    if (removed case Err()) {
       log.severe(
         message: 'Wallet delete failed reason=storage',
         error: 'storage',
@@ -101,11 +119,13 @@ class DeleteWalletUsecase {
     // The association decorates a wallet that no longer exists. An orphan row
     // is recoverable; failing the deletion the user asked for is not, so this
     // best-effort cleanup never turns a confirmed deletion into an error.
-    switch (await _signerDevices.remove(walletId)) {
-      case Ok():
-        log.fine('Signer device deleted source=wallet_cleanup');
-      case Err():
-        log.warning('Signer device cleanup failed reason=unavailable');
+    if (rowDeleted) {
+      switch (await _signerDevices.remove(walletId)) {
+        case Ok():
+          log.fine('Signer device deleted source=wallet_cleanup');
+        case Err():
+          log.warning('Signer device cleanup failed reason=unavailable');
+      }
     }
 
     // Bitcoin and Liquid default wallets share a seed, so it goes only with
