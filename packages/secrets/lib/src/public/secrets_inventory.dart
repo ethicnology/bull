@@ -95,6 +95,15 @@ final class ViewCustody {
         Err() => const Err(SeedReferencesUnavailable()),
       };
 
+  /// Seeds the view in use holds, by membership.
+  Future<Result<Set<Fingerprint>, Failure>> held() async =>
+      switch (await _inventory._inSession(
+        (_, view) => _inventory._wallets.heldSecrets(view),
+      )) {
+        Ok(:final value) => Ok(value),
+        Err() => const Err(SeedReferencesUnavailable()),
+      };
+
   /// Drops [parent] from the view in use when that view holds it and another
   /// view does too; true when it did. The words stay for that other view.
   Future<Result<bool, SecretFailure>> leaveIfHeldElsewhere(
