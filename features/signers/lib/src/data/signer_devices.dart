@@ -8,7 +8,7 @@ import 'package:meta/meta.dart';
 import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart';
 import 'package:secrets/storage.dart'
-    show WalletPropertyDraft, WalletPropertyStore;
+    show WalletPropertyDraft, WalletPropertyScope, WalletPropertyStore;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import '../signer_device.dart';
@@ -73,19 +73,23 @@ WalletColumnProjection<SignerDevicesDatabase> _projection(
       ),
 );
 
+/// The signer device chosen for each wallet. With several views each view
+/// keeps its own association, keyed through [WalletPropertyScope].
 final class SignerDevices implements WalletPropertyStore {
   final SignerDevicesDatabase _database;
+  final WalletPropertyScope _scope;
 
-  const SignerDevices._(this._database);
+  const SignerDevices._(this._database, this._scope);
 
   @useResult
   static Future<Result<SignerDevices, SignerDeviceFailure>> open({
     required File file,
     required RuntimeAdmission admission,
     required DatabaseKeys keys,
+    WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) async =>
       (await _projection(file, keys).openRuntime(admission))
-          .map(SignerDevices._)
+          .map((database) => SignerDevices._(database, scope))
           .mapErr((_) => const SignerDeviceUnavailable());
 
   /// Records the device chosen at import, or clears a stale association.
@@ -110,9 +114,10 @@ final class SignerDevices implements WalletPropertyStore {
     String walletId,
   ) async {
     try {
-      final row = await (_database.select(
-        _database.walletSignerDevices,
-      )..where((row) => row.walletId.equals(walletId))).getSingleOrNull();
+      final row =
+          await (_database.select(_database.walletSignerDevices)
+                ..where((row) => row.walletId.equals(_scope.key(walletId))))
+              .getSingleOrNull();
       final name = row?.signerDevice;
       if (name == null) return const Ok(null);
       for (final device in SignerDevice.values) {
@@ -134,7 +139,7 @@ final class SignerDevices implements WalletPropertyStore {
           .into(_database.walletSignerDevices)
           .insertOnConflictUpdate(
             WalletSignerDevicesCompanion.insert(
-              walletId: walletId,
+              walletId: _scope.key(walletId),
               signerDevice: Value(value?.name),
             ),
           );
@@ -151,7 +156,7 @@ final class SignerDevices implements WalletPropertyStore {
     try {
       await (_database.delete(
         _database.walletSignerDevices,
-      )..where((row) => row.walletId.equals(walletId))).go();
+      )..where((row) => row.walletId.equals(_scope.key(walletId)))).go();
       return const Ok(null);
     } on SqliteException {
       return const Err(SignerDeviceUnavailable());
