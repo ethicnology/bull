@@ -205,8 +205,10 @@ ViewCustody viewCustodyOf(SecretsInventory inventory) =>
 
 final class _InventoryInstallationWideStores implements InstallationWideStores {
   final InventoryStore _store;
+  @override
+  final Stream<bool> changes;
 
-  const _InventoryInstallationWideStores(this._store);
+  const _InventoryInstallationWideStores(this._store, this.changes);
 
   @override
   Future<bool> off() => lockedBackgroundVetoed(_store.database);
@@ -649,7 +651,7 @@ final class SecretsInventory implements WalletInventory {
   /// own them. Off under the same condition as the locked background veto: a
   /// build with multiple views and any credential, whatever the session.
   late final InstallationWideStores installationWideStores =
-      _InventoryInstallationWideStores(_store);
+      _InventoryInstallationWideStores(_store, _backgroundVetoChanges.stream);
 
   /// The locked background veto ([BackgroundWalletDescriptors.backgroundVetoed])
   /// read again after every credential command, in a build with multiple

@@ -15,4 +15,5 @@ export 'package:secrets/src/widgets/widgets.dart' show paintedTextOf;
 
 export 'unlocked_session_authority.dart'
     show lockForTesting, openViewForTesting, unlockedSessionAuthority;
-export 'inventory_for_testing.dart' show openInventoryForTesting;
+export 'inventory_for_testing.dart'
+    show FixedInstallationWideStores, openInventoryForTesting;
