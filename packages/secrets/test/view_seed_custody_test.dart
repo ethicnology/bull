@@ -318,6 +318,14 @@ void _suite() {
       (await second.inventory.registerWallet(_wallet(seed)) as Err).failure,
       isA<SecretNotFoundFailure>(),
     );
+    // The revision, not a clock, decides: words supplied again prove the seed
+    // under the current revision.
+    expect(
+      await fixture.count('SELECT revision AS n FROM seed_revocations'),
+      greaterThan(0),
+    );
+    await second.takeWords();
+    ok(await second.inventory.registerWallet(_wallet(seed)));
   });
 
   test('a handle taken before its view left the seed reads the same whether '
