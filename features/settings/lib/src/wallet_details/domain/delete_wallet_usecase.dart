@@ -38,10 +38,13 @@ class DeleteWalletUsecase {
 
   @useResult
   Future<Result<void, WalletDetailsFailure>> execute(String walletId) async {
-    // The view this deletion started in. Every per-view cleanup below runs
-    // for it only; a lock or a switch of view in between skips them.
+    // With several views the whole deletion belongs to the view it started
+    // in: a lock or a switch of view before the removal aborts it, and one
+    // after it skips the per-view cleanups that would act on another view.
     final session = _inventory.foregroundSession;
     final started = session.capture();
+    bool changed() =>
+        multiViewSupported && (started == null || !session.isCurrent(started));
     // An Exchange order in flight would be stranded with its wallet.
     switch (await _orders.getPendingOrders()) {
       case Ok(:final value)
@@ -69,6 +72,7 @@ class DeleteWalletUsecase {
       case Err(:final failure):
         return Err(WalletDetailsUnavailableFailure('${failure.runtimeType}'));
     }
+    if (changed()) return const Err(_sessionChanged);
     if (wallet.isDefault) return const Err(WalletDetailsDefaultFailure());
 
     switch (await _swaps.ongoing(walletId: walletId)) {
@@ -83,10 +87,11 @@ class DeleteWalletUsecase {
         );
       case Ok():
     }
+    if (changed()) return const Err(_sessionChanged);
 
     final key = WalletKey(id: wallet.id, network: wallet.network);
     final removed = multiViewSupported
-        ? await _removeFromView(key)
+        ? await _removeFromView(key, started)
         : await _removeWithNativeStore(key);
     if (removed case Err(:final failure)) return Err(failure);
     if (await _native.catalogDeleted(key) case Err(:final failure)) {
@@ -99,16 +104,15 @@ class DeleteWalletUsecase {
     // The association decorates a wallet that no longer exists. An orphan row
     // is recoverable; failing the deletion the user asked for is not, so this
     // best-effort cleanup never turns a confirmed deletion into an error.
-    if (multiViewSupported &&
-        (started == null || !session.isCurrent(started))) {
-      log.warning('Signer device cleanup skipped reason=session_changed');
-    } else {
-      switch (await _signerDevices.remove(walletId)) {
-        case Ok():
-          log.fine('Signer device deleted source=wallet_cleanup');
-        case Err():
-          log.warning('Signer device cleanup failed reason=unavailable');
-      }
+    if (changed()) {
+      log.warning('Wallet delete cleanup skipped reason=session_changed');
+      return const Ok(null);
+    }
+    switch (await _signerDevices.remove(walletId)) {
+      case Ok():
+        log.fine('Signer device deleted source=wallet_cleanup');
+      case Err():
+        log.warning('Signer device cleanup failed reason=unavailable');
     }
 
     // Bitcoin and Liquid default wallets share a seed, so it goes only with
@@ -140,6 +144,7 @@ class DeleteWalletUsecase {
   /// store is unreachable without its row and a later import adopts it.
   Future<Result<void, WalletDetailsFailure>> _removeFromView(
     WalletKey key,
+    SessionToken? session,
   ) async {
     // The incarnation this removal deletes: the inventory records its cleanup
     // with the row deletion, and the runtime deletes that generation only,
@@ -154,7 +159,11 @@ class DeleteWalletUsecase {
         generation = unresolvedNativeGeneration;
     }
     final WalletRemoval removal;
-    switch (await _removeRow(key, nativeGeneration: generation)) {
+    switch (await _removeRow(
+      key,
+      nativeGeneration: generation,
+      session: session,
+    )) {
       case Ok(:final value):
         removal = value;
       case Err(:final failure):
@@ -173,10 +182,12 @@ class DeleteWalletUsecase {
   Future<Result<WalletRemoval, WalletDetailsFailure>> _removeRow(
     WalletKey key, {
     int? nativeGeneration,
+    SessionToken? session,
   }) async {
     switch (await _inventory.removeWallet(
       key.id,
       nativeGeneration: nativeGeneration,
+      session: session,
     )) {
       case Ok(:final value):
         return Ok(value);
@@ -213,3 +224,6 @@ class DeleteWalletUsecase {
     }
   }
 }
+
+/// The view a deletion started in is no longer the one in use.
+const _sessionChanged = WalletDetailsUnavailableFailure('session changed');
