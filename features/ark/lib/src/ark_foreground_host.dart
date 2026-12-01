@@ -4,6 +4,7 @@ import 'package:background_tasks/background_tasks.dart';
 import 'package:ark/ark.dart' show ArkSnapshot;
 
 import 'ark_app_services.dart';
+import '../ark_foreground_maintenance_setup.dart' show withdrawArkUnderVeto;
 import 'ark_foreground_runtime.dart';
 import 'ui/ark_payment_scanner.dart';
 
@@ -19,6 +20,9 @@ import 'package:bull_ark/bull_ark.dart'
 import 'package:bull_logger/bull_logger.dart';
 import 'package:bull_ui/bull_ui.dart' show BullFadingLinearProgress;
 import 'package:get_it/get_it.dart';
+import 'package:notifications/notifications.dart'
+    show ScheduledNotificationPort;
+import 'package:path_provider/path_provider.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:primitives/primitives.dart';
@@ -57,6 +61,10 @@ final class ArkForegroundHost {
   final BackgroundTaskDispatcher? dispatcher;
   final ArkBoardFundingBinding Function() _boardFunding;
   final WalletInventory _inventory;
+  final ScheduledNotificationPort? _reminderNotifications;
+  final List<Duration> _withdrawalRetries;
+  StreamSubscription<bool>? _vetoChanges;
+  Future<void>? _withdrawing;
   ArkForegroundRuntime? _runtime;
   Future<Result<ArkForegroundRuntime, ArkFailure>>? _pending;
   int _pendingGeneration = 0;
@@ -97,9 +105,64 @@ final class ArkForegroundHost {
     this._scanner,
     this.dispatcher,
     this._services = const ArkAppServices(),
+    Stream<bool>? backgroundVetoChanges,
+    @visibleForTesting this._reminderNotifications,
+    @visibleForTesting
+    this._withdrawalRetries = const [
+      Duration(milliseconds: 250),
+      Duration(milliseconds: 500),
+      Duration(seconds: 1),
+      Duration(seconds: 2),
+      Duration(seconds: 4),
+    ],
   }) : _ark = arkUrl,
        _esplora = primaryEsploraUrl,
-       _initialize = initializeNew;
+       _initialize = initializeNew {
+    _vetoChanges = backgroundVetoChanges?.listen((vetoed) {
+      if (!vetoed) return;
+      final previous = _withdrawing;
+      _withdrawing = previous == null
+          ? _withdrawUnderVeto()
+          : previous.then((_) => _withdrawUnderVeto());
+    });
+  }
+
+  /// Completes once every withdrawal requested so far has ended.
+  @visibleForTesting
+  Future<void> get withdrawals => _withdrawing ?? Future.value();
+
+  /// M5: once a PIN exists, the alarms armed and the exit notices shown while
+  /// none did leave the lock screen now, not at the next background run. A
+  /// busy ledger, an open runtime's or one still opening, is retried after
+  /// each of [_withdrawalRetries]; the background veto remains the second line.
+  Future<void> _withdrawUnderVeto() async {
+    for (var attempt = 0; ; attempt++) {
+      if (_closed) return;
+      final failure = await _withdrawOnce();
+      if (failure == null) return;
+      if (attempt >= _withdrawalRetries.length) {
+        log.warning('Ark withdrawal abandoned: ${failure.runtimeType}');
+        return;
+      }
+      await Future<void>.delayed(_withdrawalRetries[attempt]);
+    }
+  }
+
+  Future<Object?> _withdrawOnce() async {
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      return switch (await withdrawArkUnderVeto(
+        directory: '${documents.path}/ark',
+        permitsParent: _inventory.mayNotifyArk,
+        notifications: _reminderNotifications,
+      )) {
+        Ok() => null,
+        Err(:final failure) => failure,
+      };
+    } on Exception catch (error) {
+      return error;
+    }
+  }
 
   /// Registers the host for an explicit regtest Ark profile and installs its
   /// custody references. Must run before seed deletion is reachable.
@@ -117,6 +180,7 @@ final class ArkForegroundHost {
     BackgroundTaskDispatcher? dispatcher,
     ArkScanner? scanner,
     ArkAppServices services = const ArkAppServices(),
+    Stream<bool>? backgroundVetoChanges,
   }) async {
     final host = ArkForegroundHost(
       locator,
@@ -129,6 +193,7 @@ final class ArkForegroundHost {
       boardFunding: boardFunding,
       inventory: inventory,
       dispatcher: dispatcher,
+      backgroundVetoChanges: backgroundVetoChanges,
     );
     locator.registerSingleton<ArkForegroundHost>(
       host,
@@ -387,6 +452,10 @@ final class ArkForegroundHost {
     _runtime = null;
     await _watching?.cancel();
     _watching = null;
+    await _vetoChanges?.cancel();
+    _vetoChanges = null;
+    final withdrawing = _withdrawing;
+    if (withdrawing != null) await withdrawing;
     await _homeChanges.close();
     if (runtime != null) _retire(runtime);
     final failure = await _drain();

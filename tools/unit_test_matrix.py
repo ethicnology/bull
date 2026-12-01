@@ -40,7 +40,17 @@ ROOT_SHARDS = 3
 # Members whose gate-open suites `make secrets-multiview-test` runs; keep in
 # step with the impacted-member filter of `make unit-test`.
 MULTI_VIEW_PACKAGES = frozenset(
-    {"secrets", "sync", "views", "access", "settings", "overview", ROOT_PACKAGE}
+    {
+        "secrets",
+        "sync",
+        "views",
+        "access",
+        "settings",
+        "overview",
+        "bull_ark",
+        "background_tasks",
+        ROOT_PACKAGE,
+    }
 )
 
 

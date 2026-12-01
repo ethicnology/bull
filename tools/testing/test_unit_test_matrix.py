@@ -110,6 +110,9 @@ class MatrixWorkspace(unittest.TestCase):
         self.assertIsNotNone(match)
         self.assertEqual(set(match.group(1).split("|")), set(tool.MULTI_VIEW_PACKAGES))
 
+    def test_background_veto_members_select_the_multi_view_gate(self):
+        self.assertLessEqual({"bull_ark", "background_tasks"}, tool.MULTI_VIEW_PACKAGES)
+
     def test_invalid_input_never_becomes_an_empty_or_silent_full_run(self):
         cases = (
             (tool.FULL, "exchange", "full mode"),

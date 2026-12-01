@@ -54,7 +54,7 @@ class UnitTestMakefileTest(unittest.TestCase):
         lines = self.run_make(packages="bull_exchange,wizard")
         self.assertEqual(lines.count("--dart-define=BULL_MULTI_VIEW=true"), 0)
         self.assertIn(
-            "Skipping multiple-view tests: none of secrets, sync, views, access, settings, overview and the app is impacted.",
+            "Skipping multiple-view tests: none of secrets, sync, views, access, settings, overview, bull_ark, background_tasks and the app is impacted.",
             lines,
         )
 
@@ -68,6 +68,11 @@ class UnitTestMakefileTest(unittest.TestCase):
     def test_views_selection_runs_multiple_view_suites(self):
         lines = self.run_make(packages="views", index=0)
         self.assertEqual(lines.count("--dart-define=BULL_MULTI_VIEW=true"), GATE_OPEN_RUNS)
+
+    def test_background_members_select_multiple_view_suites(self):
+        for member in ("bull_ark", "background_tasks"):
+            lines = self.run_make(packages=member)
+            self.assertEqual(lines.count("--dart-define=BULL_MULTI_VIEW=true"), GATE_OPEN_RUNS)
 
     def test_multiple_view_suites_run_once_in_shard_zero(self):
         zero = self.run_make(packages="secrets,sync,bb_mobile", index=0)

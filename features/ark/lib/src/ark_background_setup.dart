@@ -21,7 +21,8 @@ import 'package:ark/ark.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 import 'package:primitives/primitives.dart';
-import 'package:secrets/storage.dart' show ArkBackgroundAccess;
+import 'package:secrets/storage.dart'
+    show ArkBackgroundAccess, multiViewSupported;
 import 'package:notifications/payment_store.dart';
 
 import 'data/ark_exit_notification_setup.dart';
@@ -117,14 +118,18 @@ Future<BackgroundTaskHandler> setupArkBackgroundTask(
     reminderFailure = true;
   }
   final budget = ArkBackgroundStageBudget(() => resources.mayAdmitNextStage);
-  final exitNotifier = _BackgroundExitObserver(
+  final exitNotifier = BackgroundExitObserver(
     documents: documents.path,
     directory: directory,
     locale: locale,
     notifications: notification,
     budget: budget,
+    vetoed: backgroundExitVeto(backgroundAccess),
   );
   resources.onClose(exitNotifier.close);
+  // A notice shown before the first PIN leaves the lock screen even when no
+  // account is observed in this run.
+  await exitNotifier.withdrawIfVetoed();
   // The ledger was built with the owner's notify permission, so reapplying
   // its alarms honours it; without the inventory none can be proved, nothing is
   // reapplied and the task retries.
@@ -173,23 +178,36 @@ Future<BackgroundTaskHandler> setupArkBackgroundTask(
   };
 }
 
-/// Saved claims run before opening the notification ledger.
-final class _BackgroundExitObserver implements native.ArkExitObserverPort {
+/// M5 for the exit notices of the headless task. Without the inventory a
+/// build with multiple views cannot prove the veto does not hold, so it posts
+/// nothing; a build without them keeps posting.
+@visibleForTesting
+Future<bool> Function() backgroundExitVeto(ArkBackgroundAccess? access) =>
+    access == null ? () async => multiViewSupported : access.backgroundVetoed;
+
+/// Saved claims run before opening the notification ledger. While [vetoed]
+/// holds (M5), it opens no notification store and posts nothing, payments and
+/// exit notices alike, and withdraws the exit notices already shown; it is
+/// asked afresh before every observation.
+@visibleForTesting
+final class BackgroundExitObserver implements native.ArkExitObserverPort {
   final String documents;
   final String directory;
   final Locale locale;
   final ScheduledNotificationPort notifications;
   final native.ArkStageBudget budget;
+  final Future<bool> Function() vetoed;
   final List<Future<void> Function()> _cleanup = [];
   Future<native.ArkExitObserverPort>? _opening;
   bool failed = false;
 
-  _BackgroundExitObserver({
+  BackgroundExitObserver({
     required this.documents,
     required this.directory,
     required this.locale,
     required this.notifications,
     required this.budget,
+    required this.vetoed,
   });
 
   Future<native.ArkExitObserverPort> _open() => _opening ??= () async {
@@ -222,6 +240,21 @@ final class _BackgroundExitObserver implements native.ArkExitObserverPort {
     );
   }();
 
+  /// Withdraws the shown exit notices while [vetoed] holds, without opening
+  /// the payment store; true when the veto held.
+  Future<bool> withdrawIfVetoed() async {
+    if (!await vetoed()) return false;
+    try {
+      await ArkExitNotifier.withdrawAll(
+        path: '$directory/exit-notices.sqlite',
+        notifications: notifications,
+      );
+    } on Exception {
+      failed = true;
+    }
+    return true;
+  }
+
   Future<void> close() async {
     Object? failure;
     StackTrace? trace;
@@ -241,6 +274,7 @@ final class _BackgroundExitObserver implements native.ArkExitObserverPort {
 
   @override
   Future<void> observe(ArkPassOutcome outcome) async {
+    if (await withdrawIfVetoed()) return;
     try {
       await (await _open()).observe(outcome);
     } on Exception {
@@ -251,6 +285,7 @@ final class _BackgroundExitObserver implements native.ArkExitObserverPort {
 
   @override
   Future<void> claimAdmitted(ArkAccountId account, ArkOperation claim) async {
+    if (await withdrawIfVetoed()) return;
     try {
       await (await _open()).claimAdmitted(account, claim);
     } on Exception {

@@ -19,6 +19,8 @@ import 'package:secrets/src/data/data.dart'
 
 import '../data/access_repository.dart';
 import '../data/ark_notify_policy.dart';
+import '../data/background_veto.dart';
+import '../data/view_format.dart' show multiViewSupported;
 import '../data/backup_guard.dart';
 import '../data/credential_ledger.dart';
 import '../data/derivation_repository.dart';
@@ -91,6 +93,7 @@ final class SecretsInventory implements WalletInventory {
   );
   var _session = 0;
   Future<void>? _pendingDrain;
+  final _backgroundVetoChanges = StreamController<bool>.broadcast();
 
   /// The views opened by the authentications of the live session. Empty while
   /// locked. [_epoch] changes at every lock, so an [OpenedViews] kept across a
@@ -437,18 +440,20 @@ final class SecretsInventory implements WalletInventory {
   Future<Result<void, SecretFailure>> setCredential(
     String candidate, {
     String? currentPin,
-  }) => _inSession(
-    (session, view) async => _granted(
-      session,
-      await _access.setCredential(
-        candidate,
-        view,
-        opened: _openedCredentials,
-        openedViews: {for (final opened in _openedViews) opened.id.value},
-        currentPin: currentPin,
+  }) => _changingCredential(
+    () => _inSession(
+      (session, view) async => _granted(
+        session,
+        await _access.setCredential(
+          candidate,
+          view,
+          opened: _openedCredentials,
+          openedViews: {for (final opened in _openedViews) opened.id.value},
+          currentPin: currentPin,
+        ),
       ),
+      preserveCommittedCommand: true,
     ),
-    preserveCommittedCommand: true,
   );
 
   /// Remove access protection from an authenticated foreground session, which
@@ -457,12 +462,14 @@ final class SecretsInventory implements WalletInventory {
   /// or none.
   @useResult
   Future<Result<void, SecretFailure>> removeCredential({String? currentPin}) =>
-      _inSession(
-        (session, view) async => _refreshed(
-          session,
-          await _access.removeCredential(view, currentPin: currentPin),
+      _changingCredential(
+        () => _inSession(
+          (session, view) async => _refreshed(
+            session,
+            await _access.removeCredential(view, currentPin: currentPin),
+          ),
+          preserveCommittedCommand: true,
         ),
-        preserveCommittedCommand: true,
       );
 
   /// Records [result]'s credentials as opened by this session and refreshes
@@ -496,6 +503,31 @@ final class SecretsInventory implements WalletInventory {
       _openedViews = List.unmodifiable(value);
     }
     return result;
+  }
+
+  /// The locked background veto ([BackgroundWalletDescriptors.backgroundVetoed])
+  /// read again after every credential command, in a build with multiple
+  /// views: when it holds, an owner of alarms or notices made while it did not
+  /// withdraws them now instead of at the next background run. A build without
+  /// multiple views never fires.
+  Stream<bool> get backgroundVetoChanges => _backgroundVetoChanges.stream;
+
+  /// Runs a credential command and signals the veto afterwards, whatever its
+  /// result: a command reported failed may still have committed, so the veto
+  /// is read again rather than inferred.
+  Future<Result<void, SecretFailure>> _changingCredential(
+    Future<Result<void, SecretFailure>> Function() command,
+  ) async {
+    try {
+      return await command();
+    } finally {
+      if (multiViewSupported && !_backgroundVetoChanges.isClosed) {
+        final vetoed = await lockedBackgroundVetoed(_store.database);
+        if (!_backgroundVetoChanges.isClosed) {
+          _backgroundVetoChanges.add(vetoed);
+        }
+      }
+    }
   }
 
   /// Permit background sync to read the active view's descriptors while locked.
@@ -767,6 +799,7 @@ final class SecretsInventory implements WalletInventory {
 
   Future<void> close() async {
     await lock();
+    await _backgroundVetoChanges.close();
     await walletCatalogue._close();
     await _store.close();
   }
@@ -945,9 +978,18 @@ final class BackgroundWalletDescriptors {
     admission,
   )).map(BackgroundWalletDescriptors._);
 
+  /// Empty while [backgroundVetoed] holds, read in the same query.
   @useResult
   Future<Result<List<RegisteredWalletDescriptor>, SecretFailure>> list() =>
       _wallets.descriptors();
+
+  /// Whether the locked worker must read no descriptor and create no
+  /// notification producer (M5): with multiple views supported and any
+  /// credential present. It does not depend on how many views exist. A build
+  /// without multiple views always answers false; an unreadable answer is a
+  /// veto.
+  @useResult
+  Future<bool> backgroundVetoed() => lockedBackgroundVetoed(_store.database);
 
   Future<void> close() => _store.close();
 }
