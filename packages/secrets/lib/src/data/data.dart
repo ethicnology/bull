@@ -25,3 +25,4 @@ export 'fss_datasource.dart' show FlutterSecureStorageDatasource;
 export 'inventory_store.dart' show inventoryModule;
 export 'models/key_model.dart' show KeyKind;
 export 'secret_repository.dart' show SecretRepository;
+export 'view_format.dart' show multiViewSupported;

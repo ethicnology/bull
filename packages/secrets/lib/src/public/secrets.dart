@@ -11,7 +11,6 @@ import 'package:meta/meta.dart';
 import 'package:primitives/primitives.dart';
 import 'package:secrets/src/crypto/crypto.dart';
 import 'package:secrets/src/data/data.dart';
-import 'package:secrets/src/data/view_format.dart' show multiViewSupported;
 import 'package:secrets/src/domain/domain.dart';
 import 'package:secrets/src/public/secret.dart';
 
