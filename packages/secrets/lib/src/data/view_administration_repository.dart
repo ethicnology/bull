@@ -350,6 +350,39 @@ final class ViewAdministrationRepository {
     return refusal == null ? result.map((_) {}) : Err(refusal);
   }
 
+  /// Drops [secret] from [view] when [view] holds it and any other view does
+  /// too, opened or not, and returns whether it did. The seed stays for that
+  /// view; the caller deletes it only when this returns false, so a seed is
+  /// never deleted while a view holds it and the view in use cannot tell.
+  Future<Result<bool, SecretFailure>> leaveIfHeldElsewhere({
+    required String view,
+    required Fingerprint secret,
+  }) => boundary(
+    () => inventoryWriteTransaction(_database, () async {
+      await serializeInventoryWrites(_database);
+      final member = 'secret:${secret.hex}';
+      final holders = {
+        for (final row in await (_database.select(
+          _database.viewMembers,
+        )..where((row) => row.member.equals(member))).get())
+          row.viewId,
+      };
+      if (!holders.contains(view) || holders.length < 2) return false;
+      await (_database.delete(_database.viewMembers)..where(
+            (row) => row.member.equals(member) & row.viewId.equals(view),
+          ))
+          .go();
+      await _database.customStatement(
+        'DELETE FROM view_members WHERE view_id = ? AND member IN '
+        "(SELECT 'hidden:' || id FROM wallets WHERE secret_fingerprint = ?)",
+        [view, secret.hex],
+      );
+      await _dropUnlisted({secret.hex});
+      return true;
+    }, catalogueChanged: (left) => left),
+    orElse: StoreSecretFailure.new,
+  );
+
   /// [target] takes [secret] from [source] and lists what [source] lists of
   /// it, never a wallet of it that [source] does not show.
   Future<void> _copyHidden({

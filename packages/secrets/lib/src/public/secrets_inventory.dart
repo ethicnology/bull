@@ -76,6 +76,46 @@ final class _InventoryCustody implements SeedReferencePort {
       };
 }
 
+/// What the deletion check may know with several views: the seeds the
+/// wallets of the view in use hold, and leaving a seed another view still
+/// holds by membership alone. Reachable only through
+/// `SeedReferences.forInventory`.
+@internal
+final class ViewCustody {
+  final SecretsInventory _inventory;
+
+  const ViewCustody._(this._inventory);
+
+  /// Seeds held by locally signing wallets the view in use lists.
+  Future<Result<Set<Fingerprint>, Failure>> listed() async =>
+      switch (await _inventory._inSession(
+        (_, view) => _inventory._wallets.viewCustodyFingerprints(view),
+      )) {
+        Ok(:final value) => Ok(value),
+        Err() => const Err(SeedReferencesUnavailable()),
+      };
+
+  /// Drops [parent] from the view in use when that view holds it and another
+  /// view does too; true when it did. The words stay for that other view.
+  Future<Result<bool, SecretFailure>> leaveIfHeldElsewhere(
+    Fingerprint parent,
+  ) => _inventory._inSession((_, view) async {
+    final token = _inventory._authority.current;
+    final left = await _inventory._administration.leaveIfHeldElsewhere(
+      view: view,
+      secret: parent,
+    );
+    if (left case Ok(value: true) when token != null) {
+      _inventory._authority.forgetMade(token, parent);
+    }
+    return left;
+  });
+}
+
+@internal
+ViewCustody viewCustodyOf(SecretsInventory inventory) =>
+    ViewCustody._(inventory);
+
 /// The foreground wallet inventory. Access starts with the persisted policy.
 /// Lock invalidates any pending read and the next operation checks the session.
 final class SecretsInventory implements WalletInventory {

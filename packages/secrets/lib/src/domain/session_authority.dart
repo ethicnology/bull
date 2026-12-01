@@ -82,6 +82,13 @@ final class SessionAuthority {
     if (isCurrent(token)) _madeInSession.add(id.hex);
   }
 
+  /// Forgets that the session made or proved [id], once the view in use has
+  /// left that seed: it is then out of reach, as a deleted one is.
+  @internal
+  void forgetMade(SessionToken token, Fingerprint id) {
+    if (isCurrent(token)) _madeInSession.remove(id.hex);
+  }
+
   /// Whether [token] is the exact live grant made by this authority.
   bool isCurrent(SessionToken token) => identical(_current, token);
 
