@@ -361,7 +361,11 @@ final class ViewAdministrationRepository {
           refused = const ViewHoldsSecretsFailure();
           return false;
         }
-        return leaveSeed(_database, view: view, secret: secret);
+        final left = await leaveSeed(_database, view: view, secret: secret);
+        // Leaving by detach voids every proof of the seed so far, as a
+        // deletion does: the view takes it back only on words supplied anew.
+        await revokeSeedProofs(_database, secret);
+        return left;
       }, catalogueChanged: (changed) => changed),
       orElse: StoreSecretFailure.new,
     );
