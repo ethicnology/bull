@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart';
 import 'package:secrets/storage.dart';
 
@@ -36,38 +35,23 @@ void main() {
     await fixture.close();
   });
 
-  test('a registration supersedes a cleanup not yet run', () async {
+  test('a registration of the wallet leaves its owed cleanup alone, and the '
+      'cleanup clears only its own generation', () async {
+    // The outcome never depends on the cleanup's progress: the runtime gives
+    // the registration a new incarnation and the cleanup proceeds.
     ok(await inventory.registerWallet(watch));
     expect(
-      ok(await inventory.claimNativeCleanup(watch.id, 5, reclaim: false)),
-      isFalse,
-    );
-    expect(ok(await inventory.pendingNativeCleanups()), isEmpty);
-  });
-
-  test('a registration waits out a running cleanup', () async {
-    expect(
-      ok(await inventory.claimNativeCleanup(watch.id, 5, reclaim: false)),
-      isTrue,
+      ok(await inventory.pendingNativeCleanups()).map((c) => c.generation),
+      [5],
     );
     expect(
-      ok(await inventory.claimNativeCleanup(watch.id, 5, reclaim: false)),
-      isFalse,
-      reason: 'one run at a time',
-    );
-    expect(
-      (await inventory.registerWallet(watch) as Err).failure,
-      isA<StoreSecretFailure>(),
+      ok(await inventory.removeWallet(watch.id, nativeGeneration: 6)),
+      WalletRemoval.rowDeleted,
     );
     ok(await inventory.nativeCleanupDone(watch.id, 5));
-    ok(await inventory.registerWallet(watch));
-  });
-
-  test('a start reclaims what a stopped run left claimed', () async {
-    ok(await inventory.claimNativeCleanup(watch.id, 5, reclaim: false));
     expect(
-      ok(await inventory.claimNativeCleanup(watch.id, 5, reclaim: true)),
-      isTrue,
+      ok(await inventory.pendingNativeCleanups()).map((c) => c.generation),
+      [6],
     );
   });
 }
