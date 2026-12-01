@@ -1,0 +1,262 @@
+// Two inventories derive and register seeds; the parallel multi-view run can
+// outlast the default 30 seconds.
+@Timeout(Duration(minutes: 3))
+library;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:primitives/primitives.dart';
+import 'package:secrets/custody.dart';
+import 'package:secrets/secrets.dart';
+import 'package:secrets/src/public/secrets_inventory.dart'
+    show SeedDeletion, viewCustodyOf;
+import 'package:secrets/storage.dart';
+
+import 'support/view_fixture.dart';
+
+/// A seed loses its words only under one durable decision that no later
+/// membership can slip past, and the view that deleted it never regains it.
+void main() => multiViewSuite(_suite);
+
+final class _Evidence implements InventoryBackupVerification {
+  bool tested = true;
+
+  @override
+  Future<Result<BackupProof, SecretFailure>> verify(
+    Fingerprint secret, {
+    ({String walletId, bool regtest})? replacingWallet,
+    String? view,
+  }) async => Ok(tested ? BackupProof.verified : BackupProof.missing);
+}
+
+const _words = [
+  'legal', 'winner', 'thank', 'year', 'wave', 'sausage', //
+  'worth', 'useful', 'legal', 'winner', 'thank', 'yellow',
+];
+
+RegisteredWallet _wallet(Fingerprint seed, [String name = 'mine']) =>
+    viewWallet(name, signer: 'local', fingerprint: seed.hex);
+
+final class _Connection {
+  final SessionAuthority authority;
+  final SecretsInventory inventory;
+  final Secrets secrets;
+  final SeedReferences references;
+
+  _Connection(this.authority, this.inventory, this.secrets, this.references);
+
+  static Future<_Connection> open(
+    ViewFixture fixture,
+    _Evidence evidence,
+  ) async {
+    final authority = SessionAuthority();
+    final inventory = ok(
+      await SecretsInventory.open(
+        file: fixture.file,
+        admission: fixture.admission,
+        authority: authority,
+        backupVerification: evidence,
+      ),
+    );
+    return _Connection(
+      authority,
+      inventory,
+      Secrets(
+        scratchDirectory: () async => fixture.directory.path,
+        authority: authority,
+      ),
+      SeedReferences.forInventory(
+        inventory,
+        admission: SqliteParentCustodyAdmission(
+          directory: () async => fixture.directory.path,
+          mayCreate: true,
+        ),
+        backupVerification: evidence,
+      ),
+    );
+  }
+
+  Future<Fingerprint> takeWords() async =>
+      switch (await secrets.import(words: _words, language: Language.english)) {
+        Ok(:final value) => value.id,
+        Err(failure: SecretAlreadyExistsFailure(:final id)) => id,
+        Err(:final failure) => fail('import failed: $failure'),
+      };
+}
+
+void _suite() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  late ViewFixture fixture;
+  late _Evidence evidence;
+  late _Connection first;
+  late _Connection second;
+
+  setUp(() async {
+    fixture = await ViewFixture.create();
+    await fixture.sql([
+      "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+    ]);
+    evidence = _Evidence();
+    first = await _Connection.open(fixture, evidence);
+    second = await _Connection.open(fixture, evidence);
+  });
+
+  tearDown(() async {
+    await first.inventory.close();
+    await second.inventory.close();
+    await fixture.close();
+  });
+
+  test('a registration committed on another connection before the '
+      'decision keeps the words', () async {
+    final seed = await first.takeWords();
+    second.authority.grant('b');
+    await second.takeWords();
+    ok(await second.inventory.registerWallet(_wallet(seed)));
+    final decided = ok(
+      await viewCustodyOf(first.inventory)
+          .decide(seed, referencedElsewhere: false),
+    );
+    expect(decided, SeedDeletion.left);
+    expect(ok(await second.secrets.fetch(seed)).id, seed);
+  });
+
+  test('a registration on another connection after the decision is refused '
+      'as for absent words, and a stop before the keystore deletion is '
+      'finished at the next opening', () async {
+    final seed = await first.takeWords();
+    final decided = ok(
+      await viewCustodyOf(first.inventory)
+          .decide(seed, referencedElsewhere: false),
+    );
+    expect(decided, SeedDeletion.pending);
+    second.authority.grant('b');
+    await second.takeWords();
+    expect(
+      (await second.inventory.registerWallet(_wallet(seed)) as Err).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+    // The process stops before the words are deleted; the next opening
+    // finishes the deletion.
+    await first.inventory.close();
+    first = await _Connection.open(fixture, evidence);
+    expect(
+      ok(
+        await first.secrets.contains(words: _words, language: Language.english),
+      ),
+      isFalse,
+    );
+    expect(
+      await fixture.count('SELECT COUNT(*) AS n FROM pending_seed_deletions'),
+      0,
+    );
+  });
+
+  test('a view that deleted a seed does not regain it when another view '
+      'imports the same words, and leave and trash read the same', () async {
+    // All holds the seed, removes its last wallet, then deletes the seed.
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    ok(await first.inventory.removeWallet(_wallet(seed).id));
+    ok(await first.references.deleteUnreferenced(first.secrets, seed));
+    final afterTrash = await first.secrets.fetch(seed);
+    second.authority.grant('b');
+    await second.takeWords();
+    ok(await second.inventory.registerWallet(_wallet(seed)));
+    final afterImport = await first.secrets.fetch(seed);
+    expect(ok(await first.inventory.listWallets()), isEmpty);
+    expect(
+      (await first.inventory.registerWallet(
+        _wallet(seed, 'claim'),
+      ) as Err).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+    // Now B holds it: deleting it from All only leaves, with the same reading.
+    // The first deletion left its custody record deleted, so this one asks
+    // for the reconciliation a manual deletion does.
+    await first.takeWords();
+    ok(
+      await first.references.deleteUnreferenced(
+        first.secrets,
+        seed,
+        reconcileBeforeDelete: true,
+      ),
+    );
+    final afterLeave = await first.secrets.fetch(seed);
+    String reading(Result<Secret, SecretFailure> result) => switch (result) {
+      Ok() => 'found',
+      Err(:final failure) => '${failure.runtimeType}: ${failure.logMessage}',
+    };
+    expect(afterTrash, isA<Err<Secret, SecretFailure>>());
+    expect(
+      [reading(afterImport), reading(afterLeave)],
+      [reading(afterTrash), reading(afterTrash)],
+    );
+  });
+
+  test('a leftover membership with no words and no wallet never blocks a '
+      'view', () async {
+    await fixture.sql([
+      "INSERT INTO view_members (view_id, member) VALUES ('b', 'secret:deadbeef')",
+    ]);
+    final administration = present(first.inventory.openedViews).administration;
+    ok(await administration.delete(const ViewId('b')));
+  });
+
+  test('a view listing a wallet no other opened view lists stays, and once '
+      'views share it the seed can be deleted afterwards', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    final opened = present(first.inventory.openedViews);
+    // B lists a watch-only wallet no other view lists.
+    ok(await opened.activate(const ViewId('b')));
+    ok(await first.inventory.registerWallet(viewWallet('watch')));
+    ok(await opened.activate(const ViewId('all')));
+    expect(
+      (await opened.administration.delete(const ViewId('b')) as Err).failure,
+      isA<ViewHoldsSecretsFailure>(),
+    );
+    // Work takes the seed with its wallet: All can go, and no row is left
+    // that no view reaches.
+    final work = ok(
+      await opened.administration.create(name: 'Work', secrets: {seed}),
+    );
+    ok(await opened.activate(work.id));
+    ok(await opened.administration.delete(const ViewId('all')));
+    expect(
+      ok(await first.inventory.removeWallet(_wallet(seed).id)),
+      WalletRemoval.rowDeleted,
+    );
+    ok(await first.references.deleteUnreferenced(first.secrets, seed));
+    expect(
+      ok(
+        await first.secrets.contains(words: _words, language: Language.english),
+      ),
+      isFalse,
+    );
+  });
+
+  test('a seed with a passphrase is proved only with its passphrase', () async {
+    ok(await first.inventory.setCredential('1111'));
+    evidence.tested = false;
+    final seed = ok(
+      await first.secrets.import(
+        words: _words,
+        language: Language.english,
+        passphrase: 'pass',
+      ),
+    );
+    ok(await seed.verify.mnemonic(_words));
+    expect(
+      (await first.inventory.registerWallet(_wallet(seed.id)) as Err).failure,
+      isA<BackupRequiredFailure>(),
+    );
+    expect(ok(await seed.verify.passphrase('wrong')), isFalse);
+    expect(
+      (await first.inventory.registerWallet(_wallet(seed.id)) as Err).failure,
+      isA<BackupRequiredFailure>(),
+    );
+    ok(await seed.verify.passphrase('pass'));
+    ok(await first.inventory.registerWallet(_wallet(seed.id)));
+  });
+}

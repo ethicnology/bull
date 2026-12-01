@@ -154,6 +154,12 @@ final class ViewFixture {
     },
   );
 
+  /// The single integer `n` that [query] selects.
+  Future<int> count(String query) => _read(
+    (database) async =>
+        (await database.customSelect(query).getSingle()).read<int>('n'),
+  );
+
   /// Every membership, as (view, member) pairs.
   Future<Set<(String, String)>> members() => _read(
     (database) async => {
