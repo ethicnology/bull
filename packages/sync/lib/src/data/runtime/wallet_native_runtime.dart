@@ -776,19 +776,17 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
         continue;
       }
       try {
-        await _cleanUp(cleanup, reclaim: true);
+        await _cleanUp(cleanup);
       } on Exception {
         log.warning('Native cleanup deferred network=${cleanup.key.network}');
       }
     }
   }
 
-  /// Runs [cleanup] only once it holds its claim, so a registration of the
-  /// wallet that superseded it, or another run, wins without a tombstone.
-  Future<void> _cleanUp(NativeCleanup cleanup, {bool reclaim = false}) async {
-    if (_cleanups case final cleanups?) {
-      if (!_value(await cleanups.claim(cleanup, reclaim: reclaim))) return;
-    }
+  /// Runs [cleanup] on its recorded generation only. Several runs of one
+  /// cleanup are harmless: the writer deletes a generation once and refuses
+  /// any other, so no run ever reaches a later incarnation.
+  Future<void> _cleanUp(NativeCleanup cleanup) async {
     final services = await _services;
     var generation = cleanup.generation;
     if (generation == unresolvedNativeGeneration) {
@@ -924,7 +922,31 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
 
   Future<void> _create(WalletKey key) async {
     final services = await _services;
-    final state = await _state(services, key);
+    var state = await _state(services, key);
+    // A registration never adopts an incarnation a removal owes a cleanup:
+    // that one is deleted first and the wallet starts a new generation, so
+    // the registration's outcome never depends on the cleanup's progress.
+    if (_cleanups case final cleanups?
+        when state != null && state.lifecycle == WalletLifecycle.active) {
+      final current = state.stamp.generation;
+      for (final cleanup in _value(await cleanups.pending())) {
+        if (cleanup.key != key ||
+            (cleanup.generation != current &&
+                cleanup.generation != unresolvedNativeGeneration)) {
+          continue;
+        }
+        switch (await services.writer.delete(
+          key,
+          expectedGeneration: current,
+        )) {
+          case Ok() || Err(failure: SyncNotFoundFailure()):
+            _value(await cleanups.done(cleanup));
+          case Err(:final failure):
+            throw WalletSnapshotException(failure);
+        }
+      }
+      state = await _state(services, key);
+    }
     _value(
       await services.writer.create(
         key,

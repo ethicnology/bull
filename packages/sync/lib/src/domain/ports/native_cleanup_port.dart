@@ -15,20 +15,12 @@ const unresolvedNativeGeneration = -1;
 
 /// Durable record of native cleanups owed by wallet removals, kept by the
 /// catalog's owner in the same transaction as each removed row. The runtime
-/// replays it at start and before preparing an import of the same wallet, and
-/// deletes only the recorded generation, never a later incarnation.
+/// replays it at start and before preparing an import of the same wallet,
+/// deletes only the recorded generation, never a later incarnation, and never
+/// lets a registration adopt an incarnation a cleanup is owed.
 abstract interface class NativeCleanupPort {
   @useResult
   Future<Result<List<NativeCleanup>, SyncFailure>> pending();
-
-  /// Takes [cleanup] before running it: false when it is gone, superseded by
-  /// a registration of the wallet, or held by another run. [reclaim] takes a
-  /// claim a stopped run left; only a start passes it.
-  @useResult
-  Future<Result<bool, SyncFailure>> claim(
-    NativeCleanup cleanup, {
-    required bool reclaim,
-  });
 
   /// The cleanup ran, or its generation is already gone.
   @useResult
