@@ -203,6 +203,9 @@ final class SecretsInventory implements WalletInventory {
       ),
       _derivations = DerivationRepository(_store.database) {
     _authority.bindMemberships(_seedsOf);
+    _authority.bindRevocations(
+      (secret) => seedRevokedAt(_store.database, secret),
+    );
   }
 
   /// The seeds the token's view holds, or null while the file holds one view:
@@ -714,7 +717,7 @@ final class SecretsInventory implements WalletInventory {
       // With several views, evidence is per view: words retyped in this
       // session are a proof the view in use produced itself.
       backedUp: multiViewSupported && token != null
-          ? _authority.backedUpIn(token)
+          ? await _authority.backedUpIn(token)
           : const {},
       prepareProperties: prepareProperties,
     );

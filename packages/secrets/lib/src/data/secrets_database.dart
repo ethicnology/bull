@@ -53,6 +53,21 @@ class PendingSeedDeletions extends Table {
   Set<Column> get primaryKey => {fingerprint};
 }
 
+/// When a view last left a seed or its words became pending deletion, by any
+/// connection. Proofs a session holds of the seed (words it generated,
+/// imported or retyped) count only if they are newer: no connection can
+/// register the seed again on a proof from before.
+class SeedRevocations extends Table {
+  @internal
+  SeedRevocations();
+
+  TextColumn get fingerprint => text()();
+  IntColumn get revokedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {fingerprint};
+}
+
 /// Native state of a deleted wallet row still to delete: the incarnation the
 /// removal saw, written in the same transaction as the row deletion, so a
 /// cleanup replayed after a stop never reaches a later import of the wallet.
@@ -184,6 +199,7 @@ class AccessState extends Table {
     WalletMembers,
     PendingSeedDeletions,
     PendingNativeCleanups,
+    SeedRevocations,
     Derivations,
     Credentials,
     CredentialSkips,

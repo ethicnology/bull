@@ -33,9 +33,14 @@ final class SessionAuthority {
   SessionToken? _current;
   var _generation = 0;
   Future<Set<String>?> Function(SessionToken)? _memberships;
-  final _madeInSession = <String>{};
-  final _backedUpInSession = <String>{};
-  final _wordsOnlyInSession = <String>{};
+  Future<int?> Function(String secret)? _revocations;
+
+  /// When the session made, proved or retyped each seed, in microseconds: a
+  /// proof counts only while it is newer than the seed's last revocation.
+  final _madeInSession = <String, int>{};
+  final _backedUpInSession = <String, int>{};
+  final _wordsOnlyInSession = <String, int>{};
+  var _lastStamp = 0;
   final _changes = StreamController<SessionToken?>.broadcast(sync: true);
 
   @internal
@@ -57,6 +62,36 @@ final class SessionAuthority {
     _memberships = read;
   }
 
+  /// Gives the authority the durable revocation time of a seed, written when
+  /// a view leaves it or its words are pending deletion, by any connection:
+  /// a proof this session holds from before it no longer counts.
+  @internal
+  void bindRevocations(Future<int?> Function(String secret) read) {
+    _revocations = read;
+  }
+
+  /// A stamp strictly later than every earlier one in this isolate, in the
+  /// clock revocations are written in.
+  @internal
+  static int stamp() => DateTime.now().microsecondsSinceEpoch;
+
+  int _nextStamp() {
+    final now = stamp();
+    _lastStamp = now > _lastStamp ? now : _lastStamp + 1;
+    return _lastStamp;
+  }
+
+  /// The entries of [proofs] made after their seed's last revocation.
+  Future<Set<String>> _unrevoked(Map<String, int> proofs) async {
+    final read = _revocations;
+    final current = <String>{};
+    for (final MapEntry(key: secret, value: madeAt) in proofs.entries) {
+      final revokedAt = read == null ? null : await read(secret);
+      if (revokedAt == null || madeAt > revokedAt) current.add(secret);
+    }
+    return current;
+  }
+
   /// Whether the session of [token] may find, list, test for or use the seed
   /// [id]: it belongs to the view in use, or this session just made or
   /// received it and has not registered it yet.
@@ -73,15 +108,16 @@ final class SessionAuthority {
     final read = _memberships;
     final members = read == null ? null : await read(token);
     if (members == null) return null;
+    final made = await _unrevoked(_madeInSession);
     if (!isCurrent(token)) return <String>{};
-    return {...members, ..._madeInSession};
+    return {...members, ...made};
   }
 
   /// Records a seed the session just generated, imported or proved the words
   /// of, so it stays usable until the view registers it.
   @internal
   void noteMade(SessionToken token, Fingerprint id) {
-    if (isCurrent(token)) _madeInSession.add(id.hex);
+    if (isCurrent(token)) _madeInSession[id.hex] = _nextStamp();
   }
 
   /// Records retyped words of [id]. They prove a backup when they alone
@@ -95,9 +131,9 @@ final class SessionAuthority {
   }) {
     if (!isCurrent(token)) return;
     if (complete) {
-      _backedUpInSession.add(id.hex);
+      _backedUpInSession[id.hex] = _nextStamp();
     } else {
-      _wordsOnlyInSession.add(id.hex);
+      _wordsOnlyInSession[id.hex] = _nextStamp();
     }
   }
 
@@ -105,16 +141,21 @@ final class SessionAuthority {
   /// session, the seed is proved.
   @internal
   void notePassphraseProved(SessionToken token, Fingerprint id) {
-    if (isCurrent(token) && _wordsOnlyInSession.contains(id.hex)) {
-      _backedUpInSession.add(id.hex);
+    // The proof is as old as its words: a revocation between the two
+    // retypings voids it.
+    if (_wordsOnlyInSession[id.hex] case final wordsAt? when isCurrent(token)) {
+      _backedUpInSession[id.hex] = wordsAt;
     }
   }
 
   /// The seeds whose backup this session proved.
   @internal
-  Set<Fingerprint> backedUpIn(SessionToken token) => isCurrent(token)
-      ? {for (final hex in _backedUpInSession) ?Fingerprint.tryParse(hex)}
-      : const {};
+  Future<Set<Fingerprint>> backedUpIn(SessionToken token) async {
+    if (!isCurrent(token)) return const {};
+    final proved = await _unrevoked(_backedUpInSession);
+    if (!isCurrent(token)) return const {};
+    return {for (final hex in proved) ?Fingerprint.tryParse(hex)};
+  }
 
   /// Forgets that the session made or proved [id], once the view in use has
   /// left that seed: it is then out of reach, as a deleted one is.
