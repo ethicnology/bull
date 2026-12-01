@@ -34,6 +34,7 @@ final class SessionAuthority {
   var _generation = 0;
   Future<Set<String>?> Function(SessionToken)? _memberships;
   Future<int?> Function(String secret)? _revocations;
+  Future<bool> Function(String secret)? _pendingDeletions;
 
   /// When the session made, proved or retyped each seed, in microseconds: a
   /// proof counts only while it is newer than the seed's last revocation.
@@ -69,6 +70,18 @@ final class SessionAuthority {
   void bindRevocations(Future<int?> Function(String secret) read) {
     _revocations = read;
   }
+
+  /// Gives the authority the way to ask whether a seed's words are pending
+  /// deletion, by any connection: such words read as absent everywhere.
+  @internal
+  void bindPendingDeletions(Future<bool> Function(String secret) read) {
+    _pendingDeletions = read;
+  }
+
+  /// Whether [id]'s words are pending deletion.
+  @internal
+  Future<bool> isPendingDeletion(Fingerprint id) async =>
+      await _pendingDeletions?.call(id.hex) ?? false;
 
   /// A stamp strictly later than every earlier one in this isolate, in the
   /// clock revocations are written in.

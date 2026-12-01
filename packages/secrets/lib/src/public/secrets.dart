@@ -192,18 +192,26 @@ final class Secrets {
 
   /// Finds an existing secret by full seed equality, including its passphrase.
   /// Does not write storage. Absence is null; unreadable custody remains Err.
+  /// Words pending deletion are absent, as everywhere else.
   @useResult
   Future<Result<Secret?, SecretFailure>> find({
     required List<String> words,
     required Language language,
     String? passphrase,
-  }) => _read(
-    (scope) async => (await _repository.find(
+  }) => _read((scope) async {
+    final found = await _repository.find(
       words: words,
       language: language,
       passphrase: passphrase,
-    )).map((info) => info == null ? null : _handle(info, scope, made: true)),
-  );
+    );
+    if (found case Ok(value: final info?)
+        when await _authority.isPendingDeletion(info.id)) {
+      return const Ok(null);
+    }
+    return found.map(
+      (info) => info == null ? null : _handle(info, scope, made: true),
+    );
+  });
 
   // ----------------------------------------------------------------- preview
 
