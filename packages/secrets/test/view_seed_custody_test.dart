@@ -482,4 +482,20 @@ void _suite() {
     expect(readings[true], readings[false]);
     expect(readings[false], 'absent');
   });
+
+  test('a detached seed comes back only on words supplied anew', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    final opened = present(first.inventory.openedViews);
+    ok(await opened.administration.attach(seed, to: const ViewId('b')));
+    ok(await opened.administration.detach(seed));
+    expect(
+      (await first.inventory.registerWallet(
+        _wallet(seed, 'again'),
+      ) as Err).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+    await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed, 'again')));
+  });
 }
