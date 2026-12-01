@@ -763,13 +763,18 @@ final class SecretsInventory implements WalletInventory {
   /// the caller read it: a row deletion records that cleanup durably in the
   /// same transaction, for [pendingNativeCleanups] to replay after a stop.
   @useResult
+  ///
+  /// With [session], the removal runs only in that session: a lock or a
+  /// switch of view since the caller captured it refuses the command.
   Future<Result<WalletRemoval, SecretFailure>> removeWallet(
     String id, {
     int? nativeGeneration,
+    SessionToken? session,
   }) => _inSession(
     (_, view) =>
         _wallets.remove(view: view, id: id, nativeGeneration: nativeGeneration),
     preserveCommittedCommand: true,
+    expect: session,
   );
 
   /// Native cleanups owed by removed wallet rows, for the native runtime to
