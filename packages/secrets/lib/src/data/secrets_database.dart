@@ -15,12 +15,28 @@ class Wallets extends Table {
   TextColumn get xpub => text()();
   TextColumn get externalDescriptor => text()();
   TextColumn get internalDescriptor => text()();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// A view lists a wallet only through its own row here, and keeps its own
+/// name, birthday and default flag for it: two views holding one wallet never
+/// read each other's. A locally signing wallet is listed only while the view
+/// also holds its seed's `secret:` membership.
+class WalletMembers extends Table {
+  @internal
+  WalletMembers();
+
+  TextColumn get viewId => text()();
+  TextColumn get walletId =>
+      text().references(Wallets, #id, onDelete: KeyAction.cascade)();
   TextColumn get label => text().nullable()();
   TextColumn get birthday => text().nullable()();
   BoolColumn get isDefault => boolean()();
 
   @override
-  Set<Column> get primaryKey => {id};
+  Set<Column> get primaryKey => {viewId, walletId};
 }
 
 class Derivations extends Table {
@@ -131,6 +147,7 @@ class AccessState extends Table {
 @DriftDatabase(
   tables: [
     Wallets,
+    WalletMembers,
     Derivations,
     Credentials,
     CredentialSkips,

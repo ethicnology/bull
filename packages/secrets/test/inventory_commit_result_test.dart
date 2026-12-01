@@ -182,12 +182,12 @@ void main() {
     );
     await database.customStatement(
       "INSERT INTO wallets (id, secret_fingerprint, master_fingerprint, signer, "
-      "network, xpub, external_descriptor, internal_descriptor, label, birthday, "
-      "is_default) VALUES ('w1', NULL, '01234567', 'none', 'bitcoinMainnet', "
-      "'x', 'e', 'i', NULL, NULL, 0)",
+      "network, xpub, external_descriptor, internal_descriptor) VALUES ('w1', "
+      "NULL, '01234567', 'none', 'bitcoinMainnet', 'x', 'e', 'i')",
     );
     await database.customStatement(
-      "INSERT INTO view_members (view_id, member) VALUES ('all', 'wallet:w1')",
+      "INSERT INTO wallet_members (view_id, wallet_id, label, birthday, "
+      "is_default) VALUES ('all', 'w1', NULL, NULL, 0)",
     );
     return database;
   }
@@ -222,7 +222,7 @@ void main() {
           .customSelect('SELECT id FROM wallets')
           .get();
       final members = await database
-          .customSelect('SELECT member FROM view_members')
+          .customSelect('SELECT wallet_id FROM wallet_members')
           .get();
       await database.close();
       expect(wallets, isEmpty);
@@ -298,7 +298,7 @@ void main() {
         ),
       );
       final rows = await database
-          .customSelect('SELECT label, is_default FROM wallets')
+          .customSelect('SELECT label, is_default FROM wallet_members')
           .get();
       await database.close();
       expect(rows.single.read<String>('label'), 'savings');
@@ -346,49 +346,46 @@ void main() {
     );
   }
 
-  test(
-    'only commands that return no value are acknowledged after a commit',
-    () {
-      final source = File('lib/src/public/secrets_inventory.dart')
-          .readAsStringSync();
-      final marked = RegExp(
-        r'Future<Result<void, SecretFailure>> (\w+)\([^;]*?'
-        r'preserveCommittedCommand: true',
+  test('only commands that return no value, or the removal outcome, are acknowledged after a commit', () {
+    final source = File('lib/src/public/secrets_inventory.dart')
+        .readAsStringSync();
+    final marked = RegExp(
+      r'Future<Result<(?:void|WalletRemoval), SecretFailure>> (\w+)\([^;]*?'
+      r'preserveCommittedCommand: true',
+      dotAll: true,
+    ).allMatches(source).map((match) => match.group(1)).toList();
+    expect(
+      marked,
+      unorderedEquals([
+        'setCredential',
+        'removeCredential',
+        'setBackgroundEnabled',
+        'removeWallet',
+        'registerWallet',
+        'setWalletProperties',
+        '_updateDerivation',
+      ]),
+    );
+    expect(
+      'preserveCommittedCommand: true'.allMatches(source).length,
+      7,
+      reason: 'a read, a reveal or a projection must never be preserved',
+    );
+    // A reservation hands a value back and may be derived next: it stays
+    // refused after a lock, whatever was committed (see `lock`).
+    for (final reservation in [
+      'reserveHexDerivation',
+      'reserveMnemonicDerivation',
+    ]) {
+      final body = RegExp(
+        '$reservation\\([^;]*?\\);',
         dotAll: true,
-      ).allMatches(source).map((match) => match.group(1)).toList();
+      ).firstMatch(source)!.group(0)!;
       expect(
-        marked,
-        unorderedEquals([
-          'setCredential',
-          'removeCredential',
-          'setBackgroundEnabled',
-          'removeWallet',
-          'registerWallet',
-          'setWalletProperties',
-          '_updateDerivation',
-        ]),
+        body,
+        isNot(contains('preserveCommittedCommand')),
+        reason: reservation,
       );
-      expect(
-        'preserveCommittedCommand: true'.allMatches(source).length,
-        7,
-        reason: 'a read, a reveal or a projection must never be preserved',
-      );
-      // A reservation hands a value back and may be derived next: it stays
-      // refused after a lock, whatever was committed (see `lock`).
-      for (final reservation in [
-        'reserveHexDerivation',
-        'reserveMnemonicDerivation',
-      ]) {
-        final body = RegExp(
-          '$reservation\\([^;]*?\\);',
-          dotAll: true,
-        ).firstMatch(source)!.group(0)!;
-        expect(
-          body,
-          isNot(contains('preserveCommittedCommand')),
-          reason: reservation,
-        );
-      }
-    },
-  );
+    }
+  });
 }

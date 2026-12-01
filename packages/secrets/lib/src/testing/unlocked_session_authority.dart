@@ -4,3 +4,8 @@ import '../domain/session_authority.dart';
 /// lock. Tests of the lock itself build a [SessionAuthority] and drive it
 /// through a real inventory.
 SessionAuthority unlockedSessionAuthority() => SessionAuthority()..grant('all');
+
+/// Puts [view] in use on [authority], as an authentication that opened it
+/// would, for tests of stores that keep properties per view.
+void openViewForTesting(SessionAuthority authority, String view) =>
+    authority.grant(view);

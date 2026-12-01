@@ -26,9 +26,10 @@ Future<bool> hasLastViewColumn(SecretsDatabase database) async {
   return column.isNotEmpty;
 }
 
-/// Whether the file keeps a failure counter per credential. Development files
-/// written before it kept one counter for the whole installation; schema v1
-/// is unpublished, so such a file is refused, never adapted, and the
+/// Whether the file keeps a failure counter per credential and a membership
+/// per listed wallet. Development files written before them kept one counter
+/// for the whole installation and wallet properties on the wallet row; schema
+/// v1 is unpublished, so such a file is refused, never adapted, and the
 /// development install is reset.
 Future<bool> hasCredentialCounters(SecretsDatabase database) async {
   final rows = await database.customSelect('''
@@ -36,9 +37,13 @@ Future<bool> hasCredentialCounters(SecretsDatabase database) async {
         EXISTS (SELECT 1 FROM pragma_table_info('credentials')
                 WHERE name = 'failed_attempts') AS counters,
         EXISTS (SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'credential_skips') AS skips
+                WHERE type = 'table' AND name = 'credential_skips') AS skips,
+        EXISTS (SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'wallet_members') AS members
       ''').getSingle();
-  return rows.read<int>('counters') == 1 && rows.read<int>('skips') == 1;
+  return rows.read<int>('counters') == 1 &&
+      rows.read<int>('skips') == 1 &&
+      rows.read<int>('members') == 1;
 }
 
 /// Adds `last_view_id` once, only when missing, under the admission the

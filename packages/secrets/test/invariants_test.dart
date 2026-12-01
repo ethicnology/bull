@@ -416,6 +416,7 @@ import 'package:bip39_mnemonic/bip39_mnemonic.dart'
       'ViewSummary',
       'ViewNotOpenFailure',
       'ViewInUseFailure',
+      'WalletRemoval',
       'ViewHoldsSecretsFailure',
       'LastViewFailure',
       'InvalidViewNameFailure',

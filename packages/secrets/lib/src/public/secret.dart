@@ -341,16 +341,24 @@ final class Secret extends SecretEntry {
     // Copied now: the comparison runs after the secret has loaded, and a
     // caller that reuses its list in between must not change the verdict.
     final candidate = Deriver.fingerprint.normalizeWords(words);
-    return _repository.useMnemonic(info, (m) {
-      if (m.words.length != candidate.length) return false;
-      final stored = Deriver.fingerprint.normalizeWords(m.words);
-      var match = true;
-      // No early exit: the loop's duration must not depend on where the first wrong word is.
-      for (var i = 0; i < candidate.length; i++) {
-        if (stored[i] != candidate[i]) match = false;
-      }
-      return match;
-    });
+    return _repository
+        .useMnemonic(info, (m) {
+          if (m.words.length != candidate.length) return false;
+          final stored = Deriver.fingerprint.normalizeWords(m.words);
+          var match = true;
+          // No early exit: the loop's duration must not depend on where the first wrong word is.
+          for (var i = 0; i < candidate.length; i++) {
+            if (stored[i] != candidate[i]) match = false;
+          }
+          return match;
+        })
+        .then((verdict) {
+          // Retyped words are a backup this session proved itself.
+          if (verdict case Ok(value: true)) {
+            _repository._scope.noteBackedUp(info.id);
+          }
+          return verdict;
+        });
   }
 
   /// Compares the BIP39-normalized passphrase without revealing the stored one.

@@ -18,5 +18,6 @@ export 'secret_material.dart' show Mnemonic, SecretMaterial, Seed;
 export 'swap_master_key.dart' show SwapMasterKey;
 export 'view_protection.dart';
 export 'view_summary.dart';
+export 'wallet_removal.dart';
 export 'mnemonic_word.dart';
 export 'mnemonic_language.dart' show languageFromLabel;

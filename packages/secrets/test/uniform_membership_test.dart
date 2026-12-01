@@ -63,7 +63,7 @@ void main() {
   });
 
   test('removing wallets deletes their rows and keeps the seed membership, '
-      'and nothing is hidden', () async {
+      'and no other view keeps them', () async {
     final seed = ok(await secrets.generate()).id;
     final local = viewWallet('mine', signer: 'local', fingerprint: seed.hex);
     final sibling = viewWallet(
@@ -76,8 +76,15 @@ void main() {
     for (final wallet in [local, sibling, watch]) {
       ok(await inventory.registerWallet(wallet));
     }
-    ok(await inventory.removeWallet(local.id));
-    ok(await inventory.removeWallet(watch.id));
+    // With one view the row always goes, so the caller deletes native state.
+    expect(
+      ok(await inventory.removeWallet(local.id)),
+      WalletRemoval.rowDeleted,
+    );
+    expect(
+      ok(await inventory.removeWallet(watch.id)),
+      WalletRemoval.rowDeleted,
+    );
     expect(await fixture.walletRows(), {sibling.id});
     expect(await fixture.members(), {('all', 'secret:${seed.hex}')});
     ok(await inventory.removeWallet(sibling.id));
