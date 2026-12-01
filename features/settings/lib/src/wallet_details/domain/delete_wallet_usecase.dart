@@ -37,6 +37,10 @@ class DeleteWalletUsecase {
 
   @useResult
   Future<Result<void, WalletDetailsFailure>> execute(String walletId) async {
+    // The view this deletion started in. Every per-view cleanup below runs
+    // for it only; a lock or a switch of view in between skips them.
+    final session = _inventory.foregroundSession;
+    final started = session.capture();
     // An Exchange order in flight would be stranded with its wallet.
     switch (await _orders.getPendingOrders()) {
       case Ok(:final value)
@@ -94,11 +98,16 @@ class DeleteWalletUsecase {
     // The association decorates a wallet that no longer exists. An orphan row
     // is recoverable; failing the deletion the user asked for is not, so this
     // best-effort cleanup never turns a confirmed deletion into an error.
-    switch (await _signerDevices.remove(walletId)) {
-      case Ok():
-        log.fine('Signer device deleted source=wallet_cleanup');
-      case Err():
-        log.warning('Signer device cleanup failed reason=unavailable');
+    if (multiViewSupported &&
+        (started == null || !session.isCurrent(started))) {
+      log.warning('Signer device cleanup skipped reason=session_changed');
+    } else {
+      switch (await _signerDevices.remove(walletId)) {
+        case Ok():
+          log.fine('Signer device deleted source=wallet_cleanup');
+        case Err():
+          log.warning('Signer device cleanup failed reason=unavailable');
+      }
     }
 
     // Bitcoin and Liquid default wallets share a seed, so it goes only with
@@ -131,26 +140,41 @@ class DeleteWalletUsecase {
   Future<Result<void, WalletDetailsFailure>> _removeFromView(
     WalletKey key,
   ) async {
+    // The incarnation this removal deletes: the inventory records its cleanup
+    // with the row deletion, and the runtime deletes that generation only,
+    // now or at its next start, never a later import of the same wallet.
+    final int? generation;
+    switch (await _native.generation(key)) {
+      case Ok(:final value):
+        generation = value;
+      case Err(:final failure):
+        return Err(
+          WalletDetailsUnavailableFailure('native: ${failure.logCode}'),
+        );
+    }
     final WalletRemoval removal;
-    switch (await _removeRow(key)) {
+    switch (await _removeRow(key, nativeGeneration: generation)) {
       case Ok(:final value):
         removal = value;
       case Err(:final failure):
         return Err(failure);
     }
-    if (removal == WalletRemoval.rowDeleted) {
-      for (var attempt = 0; attempt < 2; attempt++) {
-        if (await _native.delete(key) case Ok()) return const Ok(null);
+    if (removal == WalletRemoval.rowDeleted && generation != null) {
+      if (await _native.delete(key, generation: generation) case Err()) {
+        log.warning('Wallet native cleanup deferred reason=native');
       }
-      log.warning('Wallet native cleanup deferred reason=native');
     }
     return const Ok(null);
   }
 
   Future<Result<WalletRemoval, WalletDetailsFailure>> _removeRow(
-    WalletKey key,
-  ) async {
-    switch (await _inventory.removeWallet(key.id)) {
+    WalletKey key, {
+    int? nativeGeneration,
+  }) async {
+    switch (await _inventory.removeWallet(
+      key.id,
+      nativeGeneration: nativeGeneration,
+    )) {
       case Ok(:final value):
         return Ok(value);
       case Err():
