@@ -1,10 +1,12 @@
 import 'package:primitives/primitives.dart';
 
+import '../data/view_format.dart' show multiViewSupported;
 import '../domain/failures.dart';
 import '../domain/inventory_backup_verification.dart';
 import 'parent_custody_admission.dart';
 import 'secrets.dart';
-import 'secrets_inventory.dart' show SecretsInventory, custodyReferencesOf;
+import 'secrets_inventory.dart'
+    show SecretsInventory, ViewCustody, custodyReferencesOf, viewCustodyOf;
 import 'seed_reference_port.dart';
 
 class SeedReferences {
@@ -12,12 +14,25 @@ class SeedReferences {
   final ParentCustodyAdmissionPort admission;
   final InventoryBackupVerification _backups;
 
+  /// With several views, what the deletion reads of the inventory in place of
+  /// its global list, the first owner.
+  final ViewCustody? _view;
+
   SeedReferences(
     SeedReferencePort walletCatalog, {
     required this.admission,
     required InventoryBackupVerification backupVerification,
   }) : _owners = [walletCatalog],
-       _backups = backupVerification;
+       _backups = backupVerification,
+       _view = null;
+
+  SeedReferences._inventory(
+    SecretsInventory inventory, {
+    required this.admission,
+    required InventoryBackupVerification backupVerification,
+  }) : _owners = [custodyReferencesOf(inventory)],
+       _backups = backupVerification,
+       _view = multiViewSupported ? viewCustodyOf(inventory) : null;
 
   /// The deletion check over the wallet inventory of every view. The
   /// inventory is not itself a [SeedReferencePort]: its own list is scoped to
@@ -26,8 +41,8 @@ class SeedReferences {
     SecretsInventory inventory, {
     required ParentCustodyAdmissionPort admission,
     required InventoryBackupVerification backupVerification,
-  }) => SeedReferences(
-    custodyReferencesOf(inventory),
+  }) => SeedReferences._inventory(
+    inventory,
     admission: admission,
     backupVerification: backupVerification,
   );
@@ -36,6 +51,11 @@ class SeedReferences {
   void register(SeedReferencePort owner) => _owners.add(owner);
 
   /// Holds admission from complete inventory through trash and durable outcome.
+  ///
+  /// With several views, only the wallets the view in use lists count among
+  /// the inventory's references, and a seed another view still holds leaves
+  /// the view in use instead of being trashed: the outcome is the same, and
+  /// no seed is deleted while a view holds it.
   /// A failed final state write may follow a successful trash: failure does not
   /// prove that the secret is still present. Preserve the tombstone.
   Future<Result<void, ParentCustodyFailure>> deleteUnreferenced(
@@ -53,7 +73,7 @@ class SeedReferences {
     if (state != ParentCustodyState.ready && !reconcileBeforeDelete) {
       return const Err(ParentCustodyStateFailure());
     }
-    switch (await _custody()) {
+    switch (await _custody(scoped: true)) {
       case Ok(:final value) when value.contains(parent):
         return const Err(ParentCustodyReferencedFailure());
       case Err():
@@ -89,6 +109,16 @@ class SeedReferences {
       case Err():
         return const Err(ParentCustodyBackupUnavailableFailure());
     }
+    if (_view case final view?) {
+      switch (await view.leaveIfHeldElsewhere(parent)) {
+        case Ok(value: true):
+          return const Ok(null);
+        case Ok():
+          break;
+        case Err():
+          return const Err(ParentCustodyDeletionFailure());
+      }
+    }
     if (lease.markDeleting() case Err(:final failure)) return Err(failure);
     if (await secrets.trash(parent) case Err()) {
       return const Err(ParentCustodyDeletionFailure());
@@ -105,11 +135,19 @@ class SeedReferences {
   Future<Result<bool, Failure>> isReferenced(Fingerprint seed) async =>
       (await _custody()).map((all) => all.contains(seed));
 
-  Future<Result<Set<Fingerprint>, Failure>> _custody() async {
+  Future<Result<Set<Fingerprint>, Failure>> _custody({
+    bool scoped = false,
+  }) async {
     final fingerprints = <Fingerprint>{};
+    final view = scoped ? _view : null;
     try {
-      for (final owner in List<SeedReferencePort>.of(_owners)) {
-        switch (await owner.getCustodyFingerprints()) {
+      for (final (index, owner) in List<SeedReferencePort>.of(
+        _owners,
+      ).indexed) {
+        final read = index == 0 && view != null
+            ? view.listed()
+            : owner.getCustodyFingerprints();
+        switch (await read) {
           case Ok(:final value):
             fingerprints.addAll(value);
           case Err():

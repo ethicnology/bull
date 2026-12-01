@@ -288,6 +288,25 @@ final class InventoryRepository {
         return Set.unmodifiable(fingerprints);
       }, orElse: FetchSecretFailure.new);
 
+  /// Seeds held by locally signing wallets [view] lists. A local row without
+  /// a valid seed reference fails the read, as in [custodyFingerprints].
+  Future<Result<Set<Fingerprint>, SecretFailure>> viewCustodyFingerprints(
+    String view,
+  ) => boundary(() async {
+    final fingerprints = <Fingerprint>{};
+    for (final row in await _listRows(view)) {
+      if (row.read<String>('signer') != 'local') continue;
+      final fingerprint = Fingerprint.tryParse(
+        row.read<String?>('secret_fingerprint') ?? '',
+      );
+      if (fingerprint == null) {
+        throw const FormatException('invalid custody reference');
+      }
+      fingerprints.add(fingerprint);
+    }
+    return Set.unmodifiable(fingerprints);
+  }, orElse: FetchSecretFailure.new);
+
   Future<Result<List<BitcoinRecoveryWallet>, SecretFailure>> recoveryWallets(
     String view,
   ) async {
