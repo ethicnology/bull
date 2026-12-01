@@ -11,6 +11,7 @@ import '../domain/registered_wallet.dart';
 import '../domain/wallet_registration.dart';
 import 'backup_guard.dart';
 import 'boundary.dart';
+import 'secret_repository.dart' show SecretRepository;
 import 'secrets_database.dart';
 import 'secrets_database.drift.dart';
 import 'view_administration_repository.dart'
@@ -520,8 +521,8 @@ final class InventoryRepository {
     RegisteredWallet wallet, {
     required String view,
     required BackupGuard guard,
-    bool secretProven = true,
-    Set<Fingerprint> backedUp = const {},
+    Future<bool> Function()? secretProven,
+    Future<Set<Fingerprint>> Function()? backedUp,
     Future<Result<void, Failure>> Function(bool existingSecretMember)?
     prepareProperties,
   }) async {
@@ -543,10 +544,14 @@ final class InventoryRepository {
                         row.member.equals('secret:$secret'),
                   ))
                   .getSingleOrNull();
+        // Judged under the write lock, against the revision a deletion on any
+        // connection may have just incremented: the words must have been
+        // proved under it and still be stored.
         if (multiViewSupported &&
             secret != null &&
             known == null &&
-            !secretProven) {
+            (!(await secretProven?.call() ?? true) ||
+                !await _wordsStored(secret))) {
           refused = secretNotInViewFailure;
           return false;
         }
@@ -637,7 +642,7 @@ final class InventoryRepository {
                 // Unconditional: this seed owes a proof whether or not its
                 // words are stored, so presence cannot decide it.
                 newSecrets: {newSecret},
-                proven: backedUp,
+                proven: await backedUp?.call() ?? const {},
               );
             } else if (prepareProperties != null) {
               refused = await guard.requirePreserved(
@@ -702,6 +707,16 @@ final class InventoryRepository {
           : const Err(WalletAlreadyRegisteredFailure()),
       Err.new,
     );
+  }
+
+  /// Whether [secret]'s words are in the keystore now; unreadable is no.
+  static Future<bool> _wordsStored(String secret) async {
+    final id = Fingerprint.tryParse(secret);
+    if (id == null) return false;
+    return switch (await SecretRepository().exists(id)) {
+      Ok(value: true) => true,
+      _ => false,
+    };
   }
 
   Future<bool> _isProtected(String view) async {
