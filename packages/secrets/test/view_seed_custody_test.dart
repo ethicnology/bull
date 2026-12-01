@@ -9,7 +9,10 @@ import 'package:secrets/custody.dart';
 import 'package:secrets/secrets.dart';
 import 'package:secrets/src/public/secrets_inventory.dart'
     show SeedDeletion, SeedDeletionClaim, viewCustodyOf;
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart'
+    show FlutterSecureStoragePlatform;
 import 'package:secrets/storage.dart';
+import 'package:secrets/testing.dart' show FakeSecureStoragePlatform;
 
 import 'support/view_fixture.dart';
 
@@ -347,5 +350,63 @@ void _suite() {
     }
     expect(readings[true], readings[false]);
     expect(readings[false], startsWith('SecretNotFoundFailure'));
+  });
+
+  test('words pending deletion are absent to every lookup', () async {
+    final seed = await first.takeWords();
+    ok(
+      await viewCustodyOf(first.inventory)
+          .decide(seed, referencedElsewhere: false),
+    );
+    second.authority.grant('b');
+    expect(
+      ok(
+        await second.secrets.contains(
+          words: _words,
+          language: Language.english,
+        ),
+      ),
+      isFalse,
+    );
+    expect(await stored(), isFalse);
+  });
+
+  test('a keystore that refuses the deletion reads the same as leaving the '
+      'seed', () async {
+    final outcomes = <bool, String>{};
+    for (final held in [false, true]) {
+      await first.inventory.close();
+      await second.inventory.close();
+      await fixture.close();
+      fixture = await ViewFixture.create();
+      await fixture.sql([
+        "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+      ]);
+      first = await _Connection.open(fixture, evidence);
+      second = await _Connection.open(fixture, evidence);
+      final seed = await first.takeWords();
+      ok(await first.inventory.registerWallet(_wallet(seed)));
+      if (held) {
+        second.authority.grant('b');
+        await second.takeWords();
+        ok(await second.inventory.registerWallet(_wallet(seed, 'theirs')));
+      }
+      ok(await first.inventory.removeWallet(_wallet(seed).id));
+      (FlutterSecureStoragePlatform.instance as FakeSecureStoragePlatform)
+              .writesFail =
+          true;
+      outcomes[held] = switch (await first.references.deleteUnreferenced(
+        first.secrets,
+        seed,
+      )) {
+        Ok() => 'ok',
+        Err(:final failure) => '${failure.runtimeType}',
+      };
+      (FlutterSecureStoragePlatform.instance as FakeSecureStoragePlatform)
+              .writesFail =
+          false;
+    }
+    expect(outcomes[true], outcomes[false]);
+    expect(outcomes[false], 'ok');
   });
 }
