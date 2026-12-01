@@ -92,6 +92,9 @@ final class ViewCustody {
 
   const ViewCustody._(this._inventory);
 
+  /// The session in use, for a command to stay in it; null while locked.
+  SessionToken? capture() => _inventory.foregroundSession.capture();
+
   /// Seeds held by locally signing wallets the view in use lists.
   Future<Result<Set<Fingerprint>, Failure>> listed({
     SessionToken? session,
