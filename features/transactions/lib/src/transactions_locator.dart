@@ -171,6 +171,7 @@ class TransactionsLocator {
         settingsRepository: locator<Preferences>(),
         walletTransactionRepository: locator<WalletTransactionRepository>(),
         swapStore: locator<SwapStore>(),
+        swapScope: opened,
         payjoinSessions: locator<PayjoinSessions>(),
         exchange: locator<Exchange>(),
         labelExchangeOrdersUsecase: locator<LabelExchangeOrdersUsecase>(),
@@ -195,6 +196,7 @@ class TransactionsLocator {
         settingsRepository: locator<Preferences>(),
         walletTransactionRepository: locator<WalletTransactionRepository>(),
         swapStore: locator<SwapStore>(),
+        swapScope: opened,
         payjoinSessions: locator<PayjoinSessions>(),
         exchange: locator<Exchange>(),
         getTransactionOrderSwapsUsecase:
