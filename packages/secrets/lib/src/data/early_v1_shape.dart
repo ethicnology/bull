@@ -41,12 +41,16 @@ Future<bool> hasCurrentV1Shape(SecretsDatabase database) async {
                 WHERE type = 'table' AND name = 'wallet_members') AS members,
         EXISTS (SELECT 1 FROM sqlite_master
                 WHERE type = 'table' AND name = 'pending_native_cleanups')
-          AS cleanups
+          AS cleanups,
+        EXISTS (SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'pending_seed_deletions')
+          AS deletions
       ''').getSingle();
   return rows.read<int>('counters') == 1 &&
       rows.read<int>('skips') == 1 &&
       rows.read<int>('members') == 1 &&
-      rows.read<int>('cleanups') == 1;
+      rows.read<int>('cleanups') == 1 &&
+      rows.read<int>('deletions') == 1;
 }
 
 /// Adds `last_view_id` once, only when missing, under the admission the
