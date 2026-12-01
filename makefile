@@ -262,6 +262,7 @@ drift-migrations:
 secrets-multiview-test:
 	@(cd packages/secrets && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/view_*_test.dart test/last_view_test.dart test/supported_view_format_test.dart)
 	@(cd packages/sync && fvm flutter test --enable-vmservice --dart-define=BULL_MULTI_VIEW=true test/secrets_wallet_catalog_test.dart)
+	@(cd features/views && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/secrets_views_port_test.dart)
 	@(cd features/settings && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/wallet_details/domain/delete_wallet_views_test.dart)
 	@(cd features/ark && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/ark_background_locked_veto_test.dart)
 	@(cd packages/labels && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/application/usecases/export_labels_usecase_test.dart)
@@ -560,7 +561,7 @@ unit-test:
 		echo "Skipping multiple-view tests: disabled for this per-member job."; \
 	elif [ "$(TEST_SHARD_INDEX)" != 0 ]; then \
 		echo "Skipping multiple-view tests: they run only in shard 0."; \
-	elif [ -n "$(TEST_PACKAGES)" ] && ! printf ',%s,' "$(TEST_PACKAGES)" | grep -Eq ',(secrets|sync|bull_ark|background_tasks|labels|bull_logs|settings|transactions|bull_recoverbull|bull_exchange|exchange|silent|swaps|swap_feature|overview|bb_mobile|startup|backups|receive),'; then \
+	elif [ -n "$(TEST_PACKAGES)" ] && ! printf ',%s,' "$(TEST_PACKAGES)" | grep -Eq ',(secrets|sync|views|bull_ark|background_tasks|labels|bull_logs|settings|transactions|bull_recoverbull|bull_exchange|exchange|silent|swaps|swap_feature|overview|bb_mobile|startup|backups|receive),'; then \
 		echo "Skipping multiple-view tests: no member they cover is impacted."; \
 	else \
 		$(MAKE) secrets-multiview-test; \

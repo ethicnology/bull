@@ -16,6 +16,7 @@ MEMBERS = {
     "fees": "packages/fees",
     "secrets": "packages/secrets",
     "sync": "packages/sync",
+    "views": "features/views",
     "without_tests": "packages/without_tests",
 }
 
@@ -28,7 +29,7 @@ class MatrixWorkspace(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.workspace = Path(self.temporary.name)
-        for name in ("bb_mobile", "fees", "secrets", "sync"):
+        for name in ("bb_mobile", "fees", "secrets", "sync", "views"):
             (self.workspace / MEMBERS[name] / "test").mkdir(parents=True)
         (self.workspace / MEMBERS["without_tests"]).mkdir(parents=True)
 
@@ -46,7 +47,7 @@ class MatrixWorkspace(unittest.TestCase):
     def test_full_mode_shards_only_the_root_application(self):
         jobs, multi_view = self.jobs(mode=tool.FULL, packages="")
         self.assertTrue(multi_view)
-        self.assertEqual(len(jobs), 6)
+        self.assertEqual(len(jobs), 7)
         self.assertEqual(
             [(job["package"], job["shard"], job["shards"]) for job in jobs[:3]],
             [("bb_mobile", shard, 3) for shard in range(3)],
@@ -94,6 +95,7 @@ class MatrixWorkspace(unittest.TestCase):
             {
                 "secrets",
                 "sync",
+                "views",
                 "bull_ark",
                 "background_tasks",
                 "labels",
@@ -113,6 +115,10 @@ class MatrixWorkspace(unittest.TestCase):
                 "receive",
             },
         )
+
+    def test_selected_views_requires_the_multi_view_gate(self):
+        _, multi_view = self.jobs(packages="views")
+        self.assertTrue(multi_view)
 
     def test_invalid_input_never_becomes_an_empty_or_silent_full_run(self):
         cases = (

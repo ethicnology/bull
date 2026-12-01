@@ -41,6 +41,7 @@ MULTI_VIEW_PACKAGES = frozenset(
     {
         "secrets",
         "sync",
+        "views",
         "bull_ark",
         "background_tasks",
         "labels",
