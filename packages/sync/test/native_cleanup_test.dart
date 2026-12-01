@@ -242,6 +242,33 @@ void main() {
     expect(_value(await runtime.generation(row.key)), generation);
     _value(await runtime.receive(row.key));
   });
+
+  test('an unresolved cleanup deletes the current state of a wallet no '
+      'catalog entry names, and leaves a re-registered one', () async {
+    var runtime = open();
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    await runtime.close();
+    const unresolved = unresolvedNativeGeneration;
+    cleanups.owed.add((key: row.key, generation: unresolved));
+    // Re-registered: the cleanup reads as done and the store stays.
+    runtime = open();
+    _value(await runtime.initialize());
+    expect(cleanups.owed, isEmpty);
+    _value(await runtime.receive(row.key));
+    await runtime.close();
+    // Not named any more: the current state goes.
+    catalog.rows.remove(row.key.id);
+    cleanups.owed.add((key: row.key, generation: unresolved));
+    runtime = open();
+    addTearDown(runtime.close);
+    _value(await runtime.initialize());
+    expect(cleanups.owed, isEmpty);
+    expect(
+      _value(await runtime.readRevision(row.key)).lifecycle,
+      WalletLifecycle.deleted,
+    );
+  });
 }
 
 T present<T extends Object>(T? value) {
