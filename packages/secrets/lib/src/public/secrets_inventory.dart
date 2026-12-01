@@ -228,6 +228,11 @@ final class SecretsInventory implements WalletInventory {
     _authority.bindRevocations(
       (secret) => seedRevokedAt(_store.database, secret),
     );
+    _authority.bindPendingDeletions(
+      (secret) async =>
+          await pendingSeedDeletion(_store.database, secret) !=
+          SeedDeletionState.none,
+    );
   }
 
   /// The seeds the token's view holds, or null while the file holds one view:
