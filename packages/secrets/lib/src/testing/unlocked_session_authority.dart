@@ -9,3 +9,6 @@ SessionAuthority unlockedSessionAuthority() => SessionAuthority()..grant('all');
 /// would, for tests of stores that keep properties per view.
 void openViewForTesting(SessionAuthority authority, String view) =>
     authority.grant(view);
+
+/// Ends the session on [authority], as a lock would.
+void lockForTesting(SessionAuthority authority) => authority.revoke();

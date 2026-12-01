@@ -343,36 +343,56 @@ final class Secret extends SecretEntry {
     final candidate = Deriver.fingerprint.normalizeWords(words);
     return _repository
         .useMnemonic(info, (m) {
-          if (m.words.length != candidate.length) return false;
+          if (m.words.length != candidate.length) {
+            return (match: false, passphrase: m.passphrase.isNotEmpty);
+          }
           final stored = Deriver.fingerprint.normalizeWords(m.words);
           var match = true;
           // No early exit: the loop's duration must not depend on where the first wrong word is.
           for (var i = 0; i < candidate.length; i++) {
             if (stored[i] != candidate[i]) match = false;
           }
-          return match;
+          return (match: match, passphrase: m.passphrase.isNotEmpty);
         })
         .then((verdict) {
-          // Retyped words are a backup this session proved itself.
-          if (verdict case Ok(value: true)) {
-            _repository._scope.noteBackedUp(info.id);
+          switch (verdict) {
+            case Ok(value: (match: true, :final passphrase)):
+              // Retyped words prove a backup only of a seed they alone
+              // derive; with a passphrase, [verifyPassphrase] completes it.
+              _repository._scope.noteWordsProved(
+                info.id,
+                complete: !passphrase,
+              );
+              return const Ok(true);
+            case Ok():
+              return const Ok(false);
+            case Err(:final failure):
+              return Err(failure);
           }
-          return verdict;
         });
   }
 
   /// Compares the BIP39-normalized passphrase without revealing the stored one.
   @internal
   Future<Result<bool, SecretFailure>> verifyPassphrase(String candidate) =>
-      _repository.useMnemonic(info, (m) {
-        final stored = nfkd(m.passphrase).codeUnits;
-        final supplied = nfkd(candidate).codeUnits;
-        var difference = stored.length ^ supplied.length;
-        for (var i = 0; i < stored.length && i < supplied.length; i++) {
-          difference |= stored[i] ^ supplied[i];
-        }
-        return difference == 0;
-      });
+      _repository
+          .useMnemonic(info, (m) {
+            final stored = nfkd(m.passphrase).codeUnits;
+            final supplied = nfkd(candidate).codeUnits;
+            var difference = stored.length ^ supplied.length;
+            for (var i = 0; i < stored.length && i < supplied.length; i++) {
+              difference |= stored[i] ^ supplied[i];
+            }
+            return difference == 0;
+          })
+          .then((verdict) {
+            // Words then passphrase retyped in this session: together they
+            // derive the seed, a backup the session proved itself.
+            if (verdict case Ok(value: true)) {
+              _repository._scope.notePassphraseProved(info.id);
+            }
+            return verdict;
+          });
 
   /// Compares every seed byte, including the stored passphrase for a mnemonic.
   @internal

@@ -18,6 +18,7 @@ import 'package:secrets/src/data/inventory_session.dart';
 import 'package:secrets/src/data/secrets_database.dart';
 import 'package:secrets/src/data/view_administration_repository.dart';
 import 'package:secrets/src/domain/domain.dart';
+import 'package:secrets/testing.dart' show FakeSecureStoragePlatform;
 
 class _CommitBarrier extends QueryInterceptor {
   final committed = Completer<void>();
@@ -37,6 +38,8 @@ void main() {
   test(
     'detach signals once when membership is removed, never on no-op or refusal',
     () async {
+      // The seed's words are stored: its membership is no leftover.
+      FakeSecureStoragePlatform(entries: {'seed_01234567': '{}'}).install();
       final database = SecretsDatabase(NativeDatabase.memory());
       addTearDown(database.close);
       await database.customStatement(

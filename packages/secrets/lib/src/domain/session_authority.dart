@@ -35,6 +35,7 @@ final class SessionAuthority {
   Future<Set<String>?> Function(SessionToken)? _memberships;
   final _madeInSession = <String>{};
   final _backedUpInSession = <String>{};
+  final _wordsOnlyInSession = <String>{};
   final _changes = StreamController<SessionToken?>.broadcast(sync: true);
 
   @internal
@@ -83,12 +84,30 @@ final class SessionAuthority {
     if (isCurrent(token)) _madeInSession.add(id.hex);
   }
 
-  /// Records that the user retyped the words of [id] in this session: a
-  /// backup proof the view in use produced itself, which no other view's
-  /// evidence can stand in for.
+  /// Records retyped words of [id]. They prove a backup when they alone
+  /// derive the seed ([complete]); with a passphrase, only once
+  /// [notePassphraseProved] follows in the same session.
   @internal
-  void noteBackedUp(SessionToken token, Fingerprint id) {
-    if (isCurrent(token)) _backedUpInSession.add(id.hex);
+  void noteWordsProved(
+    SessionToken token,
+    Fingerprint id, {
+    required bool complete,
+  }) {
+    if (!isCurrent(token)) return;
+    if (complete) {
+      _backedUpInSession.add(id.hex);
+    } else {
+      _wordsOnlyInSession.add(id.hex);
+    }
+  }
+
+  /// Records the retyped passphrase of [id]: with its words retyped in this
+  /// session, the seed is proved.
+  @internal
+  void notePassphraseProved(SessionToken token, Fingerprint id) {
+    if (isCurrent(token) && _wordsOnlyInSession.contains(id.hex)) {
+      _backedUpInSession.add(id.hex);
+    }
   }
 
   /// The seeds whose backup this session proved.
@@ -104,6 +123,7 @@ final class SessionAuthority {
     if (isCurrent(token)) {
       _madeInSession.remove(id.hex);
       _backedUpInSession.remove(id.hex);
+      _wordsOnlyInSession.remove(id.hex);
     }
   }
 
@@ -116,6 +136,7 @@ final class SessionAuthority {
     final token = SessionToken._(view, ++_generation);
     _madeInSession.clear();
     _backedUpInSession.clear();
+    _wordsOnlyInSession.clear();
     _current = token;
     _changes.add(token);
     return token;
@@ -127,6 +148,7 @@ final class SessionAuthority {
     if (_current == null) return;
     _madeInSession.clear();
     _backedUpInSession.clear();
+    _wordsOnlyInSession.clear();
     _current = null;
     _changes.add(null);
   }
@@ -160,7 +182,13 @@ final class SessionScope {
   /// Whether the session this scope was taken in is still the live one.
   bool get isCurrent => _authority.isCurrent(token);
 
-  /// Records a backup of [id] the user proved in this session.
+  /// Records words of [id] the user retyped in this session.
   @internal
-  void noteBackedUp(Fingerprint id) => _authority.noteBackedUp(token, id);
+  void noteWordsProved(Fingerprint id, {required bool complete}) =>
+      _authority.noteWordsProved(token, id, complete: complete);
+
+  /// Records the passphrase of [id] the user retyped in this session.
+  @internal
+  void notePassphraseProved(Fingerprint id) =>
+      _authority.notePassphraseProved(token, id);
 }
