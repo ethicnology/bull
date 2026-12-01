@@ -430,4 +430,25 @@ void _suite() {
       isA<SecretNotFoundFailure>(),
     );
   });
+
+  test('a seed deletion carried from one view never decides in the view '
+      'that replaced it', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    ok(await first.inventory.removeWallet(_wallet(seed).id));
+    final started = present(first.authority.current);
+    // B, opened in the same session as All, holds the seed too, no wallet.
+    final opened = present(first.inventory.openedViews);
+    ok(await opened.administration.attach(seed, to: const ViewId('b')));
+    ok(await opened.activate(const ViewId('b')));
+    expect(
+      await first.references.deleteUnreferenced(
+        first.secrets,
+        seed,
+        session: started,
+      ),
+      isA<Err<void, ParentCustodyFailure>>(),
+    );
+    expect(ok(await first.secrets.fetch(seed)).id, seed, reason: 'B kept it');
+  });
 }
