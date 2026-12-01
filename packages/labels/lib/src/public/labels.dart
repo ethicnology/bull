@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 import 'package:legacy_storage/coordination.dart';
 import 'package:secrets/secrets.dart';
+import 'package:secrets/storage.dart' show WalletPropertyScope;
 
 import '../data/labels_import.dart';
 import '../data/labels_store.dart';
@@ -74,6 +75,7 @@ class Labels {
     freezeAttributedOutpoints,
     required Future<Wallet> Function(String) openWallet,
     required ReadOwnedOutpointsInSession readInSession,
+    WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) async {
     try {
       final opened = await LabelsStore.open(file, admission, existing: true);
@@ -99,6 +101,7 @@ class Labels {
             openWallet: openWallet,
             readInSession: readInSession,
             store: store,
+            scope: scope,
           );
           published = true;
           return Ok(owner);
@@ -134,8 +137,9 @@ class Labels {
     freezeAttributedOutpoints,
     required Future<Wallet> Function(String) openWallet,
     required ReadOwnedOutpointsInSession readInSession,
+    WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) {
-    final repository = DriftLabelsRepository(database: database);
+    final repository = DriftLabelsRepository(database: database, scope: scope);
     final converter = LabelsConverterAdapter(Bip329LabelsCodec());
     final freezes = WalletFreezeAdapter(
       listAttributedFreezes: listAttributedFreezes,
@@ -146,9 +150,13 @@ class Labels {
     return Labels._(
       store: store,
       backup: LabelBackups._(
-        LabelBackupRepository(database: database, walletFreeze: freezes),
+        LabelBackupRepository(
+          database: database,
+          walletFreeze: freezes,
+          scope: scope,
+        ),
       ),
-      freezes: FrozenUtxosFreezeStore(database: database),
+      freezes: FrozenUtxosFreezeStore(database: database, scope: scope),
       reservedAddresses: ReservedAddressPortImpl(repository),
       fetchLabels: FetchLabelsUsecase(repository),
       storeLabelsUsecase: StoreLabelUsecase(labelRepository: repository),
