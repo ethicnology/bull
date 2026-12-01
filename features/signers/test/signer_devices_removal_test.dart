@@ -7,6 +7,8 @@ import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart';
 import 'package:secrets/testing.dart';
 import 'package:signers/signers.dart';
+import 'package:secrets/storage.dart'
+    show SessionAuthority, WalletPropertyScope;
 import 'package:signers/storage.dart';
 
 /// Removing a wallet's signer-device association, against the real store.
@@ -17,6 +19,69 @@ import 'package:signers/storage.dart';
 /// wanted state already holds.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  /// A fresh signer store, opened as composition opens it, with [scope].
+  Future<(SignerDevices, Future<void> Function())> open(
+    WalletPropertyScope scope,
+  ) async {
+    final directory = await Directory.systemTemp.createTemp('signers-views-');
+    FakeSecureStoragePlatform().install();
+    final file = File('${directory.path}/signers.sqlite');
+    final keys = Secrets(
+      authority: unlockedSessionAuthority(),
+      scratchDirectory: () async => directory.path,
+    ).databaseKeys(module: 'signers');
+    final participant = signersWalletMetadataImport(file: file, keys: keys);
+    final gate = NativeFileGate(File('${directory.path}/gate'));
+    final exclusive = await gate.acquire(
+      exclusive: true,
+      timeout: Duration.zero,
+    ) as ExclusiveAdmission;
+    try {
+      final prepared = await participant.prepare(exclusive, OwnerOrigin.fresh);
+      final owner = (prepared as Ok<PreparedOwner, LegacyImportFailure>).value;
+      try {
+        expect(await owner.initializeFresh(), isA<Ok>());
+      } finally {
+        expect(await owner.close(), isA<Ok>());
+      }
+    } finally {
+      await exclusive.close();
+    }
+    final admission = await gate.acquire(
+      exclusive: false,
+      timeout: Duration.zero,
+    ) as RuntimeAdmission;
+    final opened = await SignerDevices.open(
+      file: file,
+      admission: admission,
+      keys: keys,
+      scope: scope,
+    );
+    return (
+      (opened as Ok<SignerDevices, SignerDeviceFailure>).value,
+      () async {
+        await admission.close();
+        await directory.delete(recursive: true);
+      },
+    );
+  }
+
+  test('each view keeps its own association of one wallet', () async {
+    final authority = SessionAuthority();
+    final (store, close) = await open(
+      WalletPropertyScope.multiViewForTesting(authority),
+    );
+    addTearDown(close);
+    openViewForTesting(authority, 'all');
+    expect(await store.write('w', SignerDevice.bitbox02), isA<Ok>());
+    openViewForTesting(authority, 'view-b');
+    expect(await _deviceOf(store, 'w'), isNull);
+    expect(await store.write('w', SignerDevice.ledgerNanoX), isA<Ok>());
+    expect(await store.remove('w'), isA<Ok>());
+    openViewForTesting(authority, 'all');
+    expect(await _deviceOf(store, 'w'), SignerDevice.bitbox02);
+  });
 
   test('removes one association and tolerates a missing one', () async {
     final directory = await Directory.systemTemp.createTemp('signers-remove-');
