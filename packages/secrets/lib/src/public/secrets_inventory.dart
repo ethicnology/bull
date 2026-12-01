@@ -793,16 +793,6 @@ final class SecretsInventory implements WalletInventory {
   >
   pendingNativeCleanups() => _wallets.pendingNativeCleanups();
 
-  /// Takes the owed cleanup of [walletId] for [generation] before running
-  /// it; false when it is gone, superseded by a registration, or held by
-  /// another run. [reclaim] takes a claim a stopped run left, at a start.
-  @useResult
-  Future<Result<bool, SecretFailure>> claimNativeCleanup(
-    String walletId,
-    int generation, {
-    required bool reclaim,
-  }) => _wallets.claimNativeCleanup(walletId, generation, reclaim: reclaim);
-
   /// The owed cleanup of [walletId] for [generation] ran, or that generation
   /// is already gone.
   @useResult

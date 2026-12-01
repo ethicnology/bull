@@ -39,8 +39,9 @@ Future<bool> hasCurrentV1Shape(SecretsDatabase database) async {
                 WHERE type = 'table' AND name = 'credential_skips') AS skips,
         EXISTS (SELECT 1 FROM sqlite_master
                 WHERE type = 'table' AND name = 'wallet_members') AS members,
-        EXISTS (SELECT 1 FROM pragma_table_info('pending_native_cleanups')
-                WHERE name = 'claimed') AS cleanups,
+        EXISTS (SELECT 1 FROM sqlite_master
+                WHERE type = 'table' AND name = 'pending_native_cleanups')
+          AS cleanups,
         EXISTS (SELECT 1 FROM pragma_table_info('pending_seed_deletions')
                 WHERE name = 'claimed') AS deletions,
         EXISTS (SELECT 1 FROM sqlite_master
