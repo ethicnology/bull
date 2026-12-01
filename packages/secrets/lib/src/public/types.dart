@@ -49,4 +49,5 @@ export 'package:secrets/src/domain/domain.dart'
         ViewSummary,
         VaultKey,
         WalletAlreadyRegisteredFailure,
+        WalletRemoval,
         WalletRegistrationNotFoundFailure;

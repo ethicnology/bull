@@ -24,6 +24,7 @@ final class RecoverBullBackupVerification
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
+    String? view,
   }) async {
     var unreadable = false;
     for (final (store, regtest) in [
@@ -35,6 +36,7 @@ final class RecoverBullBackupVerification
         excludingWalletId: replacingWallet?.regtest == regtest
             ? replacingWallet?.walletId
             : null,
+        view: view,
       )) {
         case Ok(:final value):
           if (value.encryptedVaultTested || value.physicalBackupTested) {

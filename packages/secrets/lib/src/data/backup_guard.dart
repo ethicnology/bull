@@ -11,6 +11,7 @@ import '../domain/inventory_backup_verification.dart';
 import 'inventory_repository.dart';
 import 'secret_repository.dart';
 import 'secrets_database.dart';
+import 'view_format.dart' show multiViewSupported;
 
 // Native SQLite calls block this isolate. Queue local contenders before they
 // can block the transaction holding the SQLite write lock.
@@ -110,8 +111,13 @@ final class BackupGuard {
   /// not exist yet, so presence cannot decide anything for them: they always
   /// owe a proof.
   ///
-  /// [unprovable] secrets owe a proof that no evidence the caller may rely on
-  /// can give: they are reported missing without asking the verifier.
+  /// [proven] secrets have a backup this session proved itself: they are
+  /// verified without asking the verifier.
+  ///
+  /// [evidenceOf] names the views whose evidence counts, when the decision
+  /// covers views beyond the one in use (a first PIN over every view, a seed
+  /// passed between opened views); one proof from any of them is enough. By
+  /// default only the view in use's evidence counts.
   ///
   /// A secret that is definitely missing is reported even if another secret's
   /// state is unknown; with no definite miss, an unknown state refuses as
@@ -122,7 +128,8 @@ final class BackupGuard {
     Iterable<Fingerprint> secrets, {
     ({String walletId, bool regtest})? replacingWallet,
     Set<Fingerprint> newSecrets = const {},
-    Set<Fingerprint> unprovable = const {},
+    Set<Fingerprint> proven = const {},
+    Set<String>? evidenceOf,
   }) async {
     final pending = secrets.toSet();
     if (pending.isEmpty) return const Ok([]);
@@ -133,22 +140,18 @@ final class BackupGuard {
           ? const Err(BackupStateUnavailableFailure())
           : const Ok([]);
     }
-    final missing = <Fingerprint>[
-      for (final secret in pending)
-        if (members.owed.contains(secret) && unprovable.contains(secret))
-          secret,
-    ];
     final verifier = _verifier;
-    if (verifier == null) {
-      return missing.isEmpty
-          ? const Err(BackupVerifierUnboundFailure())
-          : Ok(List.unmodifiable(missing));
+    final owed = members.owed.difference(proven);
+    if (owed.isEmpty) {
+      return unreadable
+          ? const Err(BackupStateUnavailableFailure())
+          : const Ok([]);
     }
+    if (verifier == null) return const Err(BackupVerifierUnboundFailure());
+    final missing = <Fingerprint>[];
     for (final secret in pending) {
-      if (!members.owed.contains(secret) || unprovable.contains(secret)) {
-        continue;
-      }
-      switch (await verifier.verify(secret, replacingWallet: replacingWallet)) {
+      if (!owed.contains(secret)) continue;
+      switch (await _verify(verifier, secret, replacingWallet, evidenceOf)) {
         case Ok(value: BackupProof.verified):
           break;
         case Ok(value: BackupProof.missing):
@@ -162,17 +165,51 @@ final class BackupGuard {
     return const Ok([]);
   }
 
+  /// One proof from any view of [views] (all of them only with several
+  /// views), the view in use's otherwise. A positive proof wins over a view
+  /// whose evidence cannot be read.
+  static Future<Result<BackupProof, SecretFailure>> _verify(
+    InventoryBackupVerification verifier,
+    Fingerprint secret,
+    ({String walletId, bool regtest})? replacingWallet,
+    Set<String>? views,
+  ) async {
+    if (!multiViewSupported || views == null) {
+      return verifier.verify(secret, replacingWallet: replacingWallet);
+    }
+    var unreadable = false;
+    for (final view in views) {
+      switch (await verifier.verify(
+        secret,
+        replacingWallet: replacingWallet,
+        view: view,
+      )) {
+        case Ok(value: BackupProof.verified):
+          return const Ok(BackupProof.verified);
+        case Ok():
+          break;
+        case Err():
+          unreadable = true;
+      }
+    }
+    return unreadable
+        ? const Err(BackupStateUnavailableFailure())
+        : const Ok(BackupProof.missing);
+  }
+
   /// Refuses with [BackupRequiredFailure] unless every secret is verified.
   Future<SecretFailure?> require(
     Iterable<Fingerprint> secrets, {
     ({String walletId, bool regtest})? replacingWallet,
     Set<Fingerprint> newSecrets = const {},
-    Set<Fingerprint> unprovable = const {},
+    Set<Fingerprint> proven = const {},
+    Set<String>? evidenceOf,
   }) async => switch (await missing(
     secrets,
     replacingWallet: replacingWallet,
     newSecrets: newSecrets,
-    unprovable: unprovable,
+    proven: proven,
+    evidenceOf: evidenceOf,
   )) {
     Err(:final failure) => failure,
     Ok(value: final missing) when missing.isNotEmpty => BackupRequiredFailure(

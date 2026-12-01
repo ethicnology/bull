@@ -12,5 +12,6 @@ export 'src/testing/testing.dart'
         FakeSecureStoragePlatform,
         ExchangeKeychainProbe,
         LegacyExchangeKeychainFixture,
+        openViewForTesting,
         unlockedSessionAuthority;
 export 'src/testing/wallet_inventory_fixtures.dart';

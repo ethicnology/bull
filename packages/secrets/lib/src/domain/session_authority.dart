@@ -34,6 +34,7 @@ final class SessionAuthority {
   var _generation = 0;
   Future<Set<String>?> Function(SessionToken)? _memberships;
   final _madeInSession = <String>{};
+  final _backedUpInSession = <String>{};
   final _changes = StreamController<SessionToken?>.broadcast(sync: true);
 
   @internal
@@ -82,11 +83,28 @@ final class SessionAuthority {
     if (isCurrent(token)) _madeInSession.add(id.hex);
   }
 
+  /// Records that the user retyped the words of [id] in this session: a
+  /// backup proof the view in use produced itself, which no other view's
+  /// evidence can stand in for.
+  @internal
+  void noteBackedUp(SessionToken token, Fingerprint id) {
+    if (isCurrent(token)) _backedUpInSession.add(id.hex);
+  }
+
+  /// The seeds whose backup this session proved.
+  @internal
+  Set<Fingerprint> backedUpIn(SessionToken token) => isCurrent(token)
+      ? {for (final hex in _backedUpInSession) ?Fingerprint.tryParse(hex)}
+      : const {};
+
   /// Forgets that the session made or proved [id], once the view in use has
   /// left that seed: it is then out of reach, as a deleted one is.
   @internal
   void forgetMade(SessionToken token, Fingerprint id) {
-    if (isCurrent(token)) _madeInSession.remove(id.hex);
+    if (isCurrent(token)) {
+      _madeInSession.remove(id.hex);
+      _backedUpInSession.remove(id.hex);
+    }
   }
 
   /// Whether [token] is the exact live grant made by this authority.
@@ -97,6 +115,7 @@ final class SessionAuthority {
   SessionToken grant(String view) {
     final token = SessionToken._(view, ++_generation);
     _madeInSession.clear();
+    _backedUpInSession.clear();
     _current = token;
     _changes.add(token);
     return token;
@@ -107,6 +126,7 @@ final class SessionAuthority {
   void revoke() {
     if (_current == null) return;
     _madeInSession.clear();
+    _backedUpInSession.clear();
     _current = null;
     _changes.add(null);
   }
@@ -139,4 +159,8 @@ final class SessionScope {
 
   /// Whether the session this scope was taken in is still the live one.
   bool get isCurrent => _authority.isCurrent(token);
+
+  /// Records a backup of [id] the user proved in this session.
+  @internal
+  void noteBackedUp(Fingerprint id) => _authority.noteBackedUp(token, id);
 }

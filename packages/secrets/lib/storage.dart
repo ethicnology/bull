@@ -7,6 +7,7 @@ export 'src/domain/recorded_derivation.dart';
 export 'src/domain/registered_wallet.dart';
 export 'src/domain/session_authority.dart'
     show ForegroundSession, SessionAuthority, SessionToken;
+export 'src/public/wallet_property_scope.dart';
 export 'src/domain/wallet_property_store.dart';
 export 'src/domain/wallet_registration.dart' show BitcoinRecoveryWallet;
 export 'src/public/ark_background_access.dart'

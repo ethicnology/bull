@@ -98,6 +98,7 @@ final class TestBackups implements InventoryBackupVerification {
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
+    String? view,
   }) async {
     reads++;
     return Ok(verified ? BackupProof.verified : BackupProof.missing);

@@ -424,11 +424,8 @@ final class _PreparedInventory implements PreparedOwner {
         await _database.customStatement(
           '''
           INSERT INTO view_members (view_id, member)
-          SELECT DISTINCT ?, CASE
-            WHEN secret_fingerprint IS NULL THEN 'wallet:' || id
-            ELSE 'secret:' || secret_fingerprint
-          END
-          FROM wallets
+          SELECT DISTINCT ?, 'secret:' || secret_fingerprint
+          FROM wallets WHERE secret_fingerprint IS NOT NULL
           UNION
           SELECT ?, 'secret:' || parent_fingerprint FROM derivations
         ''',
@@ -496,15 +493,26 @@ final class _PreparedInventory implements PreparedOwner {
         destination: 'wallets',
         columns:
             'id,secret_fingerprint,master_fingerprint,signer,network,xpub,'
-            'external_descriptor,internal_descriptor,label,birthday,is_default',
+            'external_descriptor,internal_descriptor',
         query: '''
           SELECT id, CASE WHEN signer = 'local' THEN master_fingerprint END,
                  master_fingerprint, signer, network, xpub,
-                 external_public_descriptor, internal_public_descriptor,
-                 label, birthday, is_default
+                 external_public_descriptor, internal_public_descriptor
           FROM wallet_metadatas ORDER BY id
         ''',
         order: 'id',
+      );
+      // The one view lists every wallet with the properties it had.
+      await _copy(
+        legacy,
+        destination: 'wallet_members',
+        columns: 'view_id,wallet_id,label,birthday,is_default',
+        query:
+            '''
+          SELECT '$defaultViewId', id, label, birthday, is_default
+          FROM wallet_metadatas ORDER BY id
+        ''',
+        order: 'wallet_id',
       );
       await _copy(
         legacy,

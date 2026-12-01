@@ -110,7 +110,17 @@ class SeedReferences {
         return const Err(ParentCustodyBackupUnavailableFailure());
     }
     if (_view case final view?) {
-      switch (await view.leaveIfHeldElsewhere(parent)) {
+      // Never delete words anything else still holds: another view, opened
+      // or not, a wallet row, or another owner. The view in use then only
+      // leaves the seed, and reads the same outcome as a deletion.
+      final bool elsewhere;
+      switch (await _custody(scopedTo: _Scope.installation)) {
+        case Ok(:final value):
+          elsewhere = value.contains(parent);
+        case Err():
+          return const Err(ParentCustodyInventoryFailure());
+      }
+      switch (await view.leaveIfHeld(parent, referencedElsewhere: elsewhere)) {
         case Ok(value: true):
           return const Ok(null);
         case Ok():
@@ -141,9 +151,11 @@ class SeedReferences {
   /// only for seeds that view holds: an owner keeps one list for the whole
   /// installation, so a reference to a seed only other views hold must not
   /// refuse what this view does.
-  Future<Result<Set<Fingerprint>, Failure>> _custody() async {
+  Future<Result<Set<Fingerprint>, Failure>> _custody({
+    _Scope scopedTo = _Scope.viewInUse,
+  }) async {
     final fingerprints = <Fingerprint>{};
-    final view = _view;
+    final view = scopedTo == _Scope.viewInUse ? _view : null;
     try {
       Set<Fingerprint>? held;
       if (view != null) {
@@ -175,3 +187,5 @@ class SeedReferences {
     }
   }
 }
+
+enum _Scope { viewInUse, installation }

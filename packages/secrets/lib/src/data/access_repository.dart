@@ -201,11 +201,19 @@ final class AccessRepository {
     String view,
   ) async {
     final secrets = await boundary(() async {
-      if (await _anyCredential()) return viewSecrets(_database, view);
-      return everyViewSecrets(_database);
+      if (await _anyCredential()) {
+        return (secrets: await viewSecrets(_database, view), views: null);
+      }
+      return (
+        secrets: await everyViewSecrets(_database),
+        views: await allViewIds(_database),
+      );
     }, orElse: FetchSecretFailure.new);
     return switch (secrets) {
-      Ok(:final value) => _guard.missing(value),
+      Ok(:final value) => _guard.missing(
+        value.secrets,
+        evidenceOf: value.views,
+      ),
       Err(:final failure) => Err(failure),
     };
   }
@@ -232,7 +240,12 @@ final class AccessRepository {
       if (current == null) {
         // D66 gates protection, not a change of PIN. A first PIN protects
         // every view at once, so it needs a proof for the seeds of every view.
-        final refusal = await _guard.require(await everyViewSecrets(_database));
+        // Every view is open while none has a PIN: each one's own evidence
+        // counts for the seeds it holds.
+        final refusal = await _guard.require(
+          await everyViewSecrets(_database),
+          evidenceOf: await allViewIds(_database),
+        );
         if (refusal != null) throw Refused(refusal);
         final written = await _ledger.settle(
           await _ledger.propose(pin, opened),
@@ -385,6 +398,11 @@ final class AccessRepository {
 }
 
 /// The secrets of every view, for a first PIN that protects them all.
+/// The ids of every view.
+Future<Set<String>> allViewIds(SecretsDatabase database) async => {
+  for (final view in await database.select(database.views).get()) view.id,
+};
+
 Future<List<Fingerprint>> everyViewSecrets(SecretsDatabase database) async {
   final all = <Fingerprint>{};
   for (final view in await database.select(database.views).get()) {

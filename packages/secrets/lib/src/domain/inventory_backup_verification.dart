@@ -21,9 +21,14 @@ enum BackupProof {
 /// One positive proof is enough. [BackupProof.missing] means every store was
 /// read without finding proof. An unreadable store with no positive proof is an
 /// [Err], never a [BackupProof.missing].
+///
+/// With several views, evidence is kept per view: [view] names the view whose
+/// evidence counts, the view in use when omitted. No other view's evidence
+/// may decide.
 abstract interface class InventoryBackupVerification {
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
+    String? view,
   });
 }

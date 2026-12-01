@@ -115,9 +115,14 @@ void main() {
       );
       final store = (opened as Ok<InventoryStore, DatabaseOpenFailure>).value;
       final rows = await store.database
-          .customSelect('SELECT * FROM wallets ORDER BY id')
+          .customSelect(
+            'SELECT w.*, wm.view_id, wm.label, wm.birthday, wm.is_default '
+            'FROM wallets w JOIN wallet_members wm ON wm.wallet_id = w.id '
+            'ORDER BY w.id',
+          )
           .get();
       expect(rows.map((row) => row.data['id']), ['hardware', 'local-wallet']);
+      expect(rows.map((row) => row.data['view_id']), ['all', 'all']);
       expect(rows.map((row) => row.data['secret_fingerprint']), [
         null,
         'owner',
@@ -141,7 +146,6 @@ void main() {
       expect(members.map((row) => row.data['member']), [
         'secret:orphan-parent',
         'secret:owner',
-        'wallet:hardware',
       ]);
       expect(
         await store.database.select(store.database.credentials).get(),

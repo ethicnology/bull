@@ -20,6 +20,7 @@ import 'package:secrets/src/data/data.dart'
 import '../data/access_repository.dart';
 import '../data/ark_notify_policy.dart';
 import '../data/backup_guard.dart';
+import '../data/boundary.dart' show boundary;
 import '../data/credential_ledger.dart';
 import '../data/derivation_repository.dart';
 import '../data/inventory_import.dart';
@@ -28,6 +29,7 @@ import '../data/inventory_session.dart';
 import '../data/inventory_store.dart';
 import '../data/ready_inventory_store.dart';
 import '../data/view_administration_repository.dart';
+import '../data/view_format.dart' show multiViewSupported;
 export '../data/ready_inventory_store.dart' show inventoryReadinessFailure;
 import '../data/secrets_database.drift.dart' show DerivationsCompanion;
 import '../domain/access_attempt.dart';
@@ -104,15 +106,24 @@ final class ViewCustody {
         Err() => const Err(SeedReferencesUnavailable()),
       };
 
-  /// Drops [parent] from the view in use when that view holds it and another
-  /// view does too; true when it did. The words stay for that other view.
-  Future<Result<bool, SecretFailure>> leaveIfHeldElsewhere(
-    Fingerprint parent,
-  ) => _inventory._inSession((_, view) async {
+  /// Leaves [parent] instead of deleting it when anything outside the view in
+  /// use still holds it: another view, opened or not, a wallet row, or
+  /// [referencedElsewhere] (another owner's reference). The view and this
+  /// session then lose it as if it were deleted. True when it left; false
+  /// means nothing holds it and the caller may delete the words.
+  Future<Result<bool, SecretFailure>> leaveIfHeld(
+    Fingerprint parent, {
+    required bool referencedElsewhere,
+  }) => _inventory._inSession((_, view) async {
     final token = _inventory._authority.current;
-    final left = await _inventory._administration.leaveIfHeldElsewhere(
-      view: view,
-      secret: parent,
+    final left = await boundary(
+      () => leaveSeedIfHeld(
+        _inventory._store.database,
+        view: view,
+        secret: parent,
+        referencedElsewhere: referencedElsewhere,
+      ),
+      orElse: StoreSecretFailure.new,
     );
     if (left case Ok(value: true) when token != null) {
       _inventory._authority.forgetMade(token, parent);
@@ -647,6 +658,11 @@ final class SecretsInventory implements WalletInventory {
       view: view,
       guard: _guard,
       secretProven: proven,
+      // With several views, evidence is per view: words retyped in this
+      // session are a proof the view in use produced itself.
+      backedUp: multiViewSupported && token != null
+          ? _authority.backedUpIn(token)
+          : const {},
       prepareProperties: prepareProperties,
     );
   }
@@ -668,23 +684,17 @@ final class SecretsInventory implements WalletInventory {
     preserveCommittedCommand: true,
   );
 
-  /// Takes the wallet out of the view in use. Its row is deleted only when no
-  /// other view lists it; the outcome is the same either way.
-  ///
-  /// [beforeRowDeleted] runs only when the row is about to be deleted, before
-  /// it is, so per-wallet state the caller owns (a native store) goes with the
-  /// row and never under a view that still lists it. With one view it always
-  /// runs. A failure leaves the wallet listed. It must not call back into this
-  /// inventory.
+  /// Takes the wallet out of the view in use, deciding and writing in one
+  /// transaction. Its row is deleted only when no other view keeps it; the
+  /// outcome is the same either way. A caller deletes state it keeps per
+  /// wallet row (a native store) only for [WalletRemoval.rowDeleted], after
+  /// this returns; with one view the row always goes.
   @useResult
-  Future<Result<void, SecretFailure>> removeWallet(
-    String id, {
-    Future<Result<void, SecretFailure>> Function()? beforeRowDeleted,
-  }) => _inSession(
-    (_, view) =>
-        _wallets.remove(view: view, id: id, beforeRowDeleted: beforeRowDeleted),
-    preserveCommittedCommand: true,
-  );
+  Future<Result<WalletRemoval, SecretFailure>> removeWallet(String id) =>
+      _inSession(
+        (_, view) => _wallets.remove(view: view, id: id),
+        preserveCommittedCommand: true,
+      );
 
   /// Operates on historical BIP85 children in the current foreground view.
   Bip85Derivations bip85(Secrets secrets) => Bip85Derivations._(this, secrets);
@@ -792,9 +802,9 @@ final class SecretsInventory implements WalletInventory {
       [view, view],
     );
     await database.customStatement(
-      '''INSERT INTO wallets (id, secret_fingerprint, master_fingerprint, signer,
-         network, xpub, external_descriptor, internal_descriptor, label, birthday,
-         is_default) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+      '''INSERT OR IGNORE INTO wallets (id, secret_fingerprint,
+         master_fingerprint, signer, network, xpub, external_descriptor,
+         internal_descriptor) VALUES (?, ?, ?, ?, ?, ?, ?, ?)''',
       [
         wallet.id,
         wallet.secretFingerprint,
@@ -804,23 +814,29 @@ final class SecretsInventory implements WalletInventory {
         wallet.xpub,
         wallet.externalDescriptor,
         wallet.internalDescriptor,
+      ],
+    );
+    await database.customStatement(
+      '''INSERT INTO wallet_members (view_id, wallet_id, label, birthday,
+         is_default) VALUES (?, ?, ?, ?, ?)''',
+      [
+        view,
+        wallet.id,
         wallet.label,
         wallet.birthday,
         wallet.isDefault ? 1 : 0,
       ],
     );
-    await database.customStatement(
-      'INSERT INTO view_members (view_id, member) VALUES (?, ?)',
-      [
-        view,
-        wallet.secretFingerprint == null
-            ? 'wallet:${wallet.id}'
-            : 'secret:${wallet.secretFingerprint}',
-      ],
-    );
+    if (wallet.secretFingerprint case final secret?) {
+      await database.customStatement(
+        'INSERT OR IGNORE INTO view_members (view_id, member) VALUES (?, ?)',
+        [view, 'secret:$secret'],
+      );
+    }
   }
 
-  /// Test seam: makes an existing wallet visible to [view] too.
+  /// Test seam: makes an existing wallet visible to [view] too, with the
+  /// properties the view in use gave it.
   @visibleForTesting
   Future<void> shareWalletWithViewForTesting({
     required String view,
@@ -832,8 +848,16 @@ final class SecretsInventory implements WalletInventory {
       [view, view],
     );
     await database.customStatement(
-      'INSERT INTO view_members (view_id, member) VALUES (?, ?)',
-      [view, 'wallet:$walletId'],
+      'INSERT INTO wallet_members (view_id, wallet_id, label, birthday, '
+      'is_default) SELECT ?, wallet_id, label, birthday, is_default '
+      'FROM wallet_members WHERE wallet_id = ? LIMIT 1',
+      [view, walletId],
+    );
+    await database.customStatement(
+      "INSERT OR IGNORE INTO view_members (view_id, member) SELECT ?, "
+      "'secret:' || secret_fingerprint FROM wallets "
+      'WHERE id = ? AND secret_fingerprint IS NOT NULL',
+      [view, walletId],
     );
   }
 

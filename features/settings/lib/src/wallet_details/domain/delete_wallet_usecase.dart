@@ -80,35 +80,10 @@ class DeleteWalletUsecase {
     }
 
     final key = WalletKey(id: wallet.id, network: wallet.network);
-    // The native store and the signer association belong to the wallet row,
-    // which another view may still list: they go only with the row, and the
-    // inventory says when that is. The outcome here is the same either way.
-    String? nativeFailure;
-    var rowDeleted = false;
-    final removed = await _inventory.removeWallet(
-      walletId,
-      beforeRowDeleted: () async {
-        switch (await _native.delete(key)) {
-          case Ok():
-            rowDeleted = true;
-            return const Ok(null);
-          case Err(:final failure):
-            nativeFailure = failure.logCode;
-            return const Err(StoreSecretFailure('native store'));
-        }
-      },
-    );
-    if (nativeFailure case final code?) {
-      return Err(WalletDetailsUnavailableFailure('native: $code'));
-    }
-    if (removed case Err()) {
-      log.severe(
-        message: 'Wallet delete failed reason=storage',
-        error: 'storage',
-        trace: StackTrace.empty,
-      );
-      return const Err(WalletDetailsUnavailableFailure('inventory'));
-    }
+    final removed = multiViewSupported
+        ? await _removeFromView(key)
+        : await _removeWithNativeStore(key);
+    if (removed case Err(:final failure)) return Err(failure);
     if (await _native.catalogDeleted(key) case Err(:final failure)) {
       return Err(
         WalletDetailsUnavailableFailure('catalog: ${failure.logCode}'),
@@ -119,13 +94,11 @@ class DeleteWalletUsecase {
     // The association decorates a wallet that no longer exists. An orphan row
     // is recoverable; failing the deletion the user asked for is not, so this
     // best-effort cleanup never turns a confirmed deletion into an error.
-    if (rowDeleted) {
-      switch (await _signerDevices.remove(walletId)) {
-        case Ok():
-          log.fine('Signer device deleted source=wallet_cleanup');
-        case Err():
-          log.warning('Signer device cleanup failed reason=unavailable');
-      }
+    switch (await _signerDevices.remove(walletId)) {
+      case Ok():
+        log.fine('Signer device deleted source=wallet_cleanup');
+      case Err():
+        log.warning('Signer device cleanup failed reason=unavailable');
     }
 
     // Bitcoin and Liquid default wallets share a seed, so it goes only with
@@ -136,6 +109,58 @@ class DeleteWalletUsecase {
       await _deleteOrphanSeed(fingerprint);
     }
     return const Ok(null);
+  }
+
+  /// One view: the native store is tombstoned before the catalog row goes, so
+  /// an interrupted deletion finishes at the next start instead of
+  /// resurrecting the wallet.
+  Future<Result<void, WalletDetailsFailure>> _removeWithNativeStore(
+    WalletKey key,
+  ) async {
+    if (await _native.delete(key) case Err(:final failure)) {
+      return Err(WalletDetailsUnavailableFailure('native: ${failure.logCode}'));
+    }
+    return _removeRow(key).then((removed) => removed.map((_) {}));
+  }
+
+  /// Several views: the inventory decides and writes in one transaction
+  /// whether the wallet row goes. Only then, and only if it went, is the
+  /// native store deleted, since another view may still use it. A native
+  /// failure after the row is gone does not change what the user sees: the
+  /// store is unreachable without its row and a later import adopts it.
+  Future<Result<void, WalletDetailsFailure>> _removeFromView(
+    WalletKey key,
+  ) async {
+    final WalletRemoval removal;
+    switch (await _removeRow(key)) {
+      case Ok(:final value):
+        removal = value;
+      case Err(:final failure):
+        return Err(failure);
+    }
+    if (removal == WalletRemoval.rowDeleted) {
+      for (var attempt = 0; attempt < 2; attempt++) {
+        if (await _native.delete(key) case Ok()) return const Ok(null);
+      }
+      log.warning('Wallet native cleanup deferred reason=native');
+    }
+    return const Ok(null);
+  }
+
+  Future<Result<WalletRemoval, WalletDetailsFailure>> _removeRow(
+    WalletKey key,
+  ) async {
+    switch (await _inventory.removeWallet(key.id)) {
+      case Ok(:final value):
+        return Ok(value);
+      case Err():
+        log.severe(
+          message: 'Wallet delete failed reason=storage',
+          error: 'storage',
+          trace: StackTrace.empty,
+        );
+        return const Err(WalletDetailsUnavailableFailure('inventory'));
+    }
   }
 
   /// Best effort: a failure leaves an orphan seed entry but never fails the
