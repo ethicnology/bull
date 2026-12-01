@@ -185,6 +185,23 @@ void main() {
       isA<Err<({String address, int index}), SyncFailure>>(),
     );
   });
+
+  test(
+    'a cleanup that fails at start never blocks the other wallets',
+    () async {
+      final runtime = open();
+      addTearDown(runtime.close);
+      catalog.rows[row.key.id] = row;
+      final broken = (
+        key: WalletKey(id: 'unusable', network: BitcoinNetwork.regtest),
+        generation: 1,
+      );
+      cleanups.owed.add(broken);
+      _value(await runtime.initialize());
+      _value(await runtime.receive(row.key));
+      expect(cleanups.owed, [broken], reason: 'kept for the next start');
+    },
+  );
 }
 
 T present<T extends Object>(T? value) {
