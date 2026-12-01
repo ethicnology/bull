@@ -153,6 +153,13 @@ final class ViewCustody {
   }) =>
       finishSeedDeletion(_inventory._store.database, parent, reclaim: reclaim);
 
+  /// Withdraws [parent]'s pending deletion; its words stay.
+  Future<Result<void, SecretFailure>> withdrawDeletion(Fingerprint parent) =>
+      boundary(
+        () => withdrawSeedDeletion(_inventory._store.database, parent),
+        orElse: StoreSecretFailure.new,
+      );
+
   /// The seeds whose words are pending deletion, read without a session.
   Future<Result<List<Fingerprint>, SecretFailure>> pending() => boundary(
     () => pendingSeedDeletions(_inventory._store.database),

@@ -139,7 +139,18 @@ class SeedReferences {
         case Ok(value: SeedDeletion.left):
           return const Ok(null);
         case Ok(value: SeedDeletion.pending):
-          break;
+          // Owners outside the inventory (Ark accounts) were read before the
+          // decision: read them again under the lease before any word goes.
+          switch (await _custody(scopedTo: _Scope.installation)) {
+            case Ok(:final value) when value.contains(parent):
+              final _ = await view.withdrawDeletion(parent);
+              return const Ok(null);
+            case Ok():
+              break;
+            case Err():
+              // Unknown is not absent: the replay decides later.
+              return const Ok(null);
+          }
         case Err():
           return const Err(ParentCustodyDeletionFailure());
       }
@@ -179,6 +190,15 @@ class SeedReferences {
     }
     for (final parent in pending) {
       final _ = await admission.runExclusive<void>(parent, (lease) async {
+        switch (await _custody(scopedTo: _Scope.installation)) {
+          case Ok(:final value) when value.contains(parent):
+            final _ = await view.withdrawDeletion(parent);
+            return const Ok(null);
+          case Ok():
+            break;
+          case Err():
+            return const Ok(null);
+        }
         switch (await view.finishDeletion(parent, reclaim: true)) {
           case Ok(value: SeedDeletionClaim.claimed):
             if (lease.readState() case Ok(value: ParentCustodyState.ready)) {
