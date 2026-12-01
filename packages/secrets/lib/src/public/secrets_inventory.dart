@@ -33,7 +33,8 @@ import '../data/ready_inventory_store.dart';
 import '../data/view_administration_repository.dart';
 import '../data/view_format.dart' show multiViewSupported;
 export '../data/ready_inventory_store.dart' show inventoryReadinessFailure;
-export '../data/view_administration_repository.dart' show SeedDeletion;
+export '../data/view_administration_repository.dart'
+    show SeedDeletion, SeedDeletionClaim;
 import '../data/secrets_database.drift.dart' show DerivationsCompanion;
 import '../domain/access_attempt.dart';
 import '../domain/backup_candidate.dart';
@@ -135,27 +136,48 @@ final class ViewCustody {
     return decided;
   });
 
-  /// Deletes the words of a seed pending deletion, then its record. Safe to
-  /// repeat: an entry already gone is the wanted state.
-  Future<Result<void, SecretFailure>> finishDeletion(Fingerprint parent) =>
-      finishSeedDeletion(_inventory._store.database, parent);
+  /// Deletes the words of a seed pending deletion under one claim: claim the
+  /// record, delete the words, clear the claimed record. A seed something
+  /// holds again was superseded and keeps its words. Call it holding the
+  /// seed's custody lease, which makes [reclaim] safe.
+  Future<Result<SeedDeletionClaim, SecretFailure>> finishDeletion(
+    Fingerprint parent, {
+    required bool reclaim,
+  }) =>
+      finishSeedDeletion(_inventory._store.database, parent, reclaim: reclaim);
+
+  /// The seeds whose words are pending deletion, read without a session.
+  Future<Result<List<Fingerprint>, SecretFailure>> pending() => boundary(
+    () => pendingSeedDeletions(_inventory._store.database),
+    orElse: FetchSecretFailure.new,
+  );
 }
 
-/// Deletes [parent]'s words and then its pending record; repeating it after a
-/// stop is harmless.
-Future<Result<void, SecretFailure>> finishSeedDeletion(
+/// Deletes [parent]'s words under a claim on its pending deletion; a stop
+/// after the claim leaves the record for a later run under the lease.
+Future<Result<SeedDeletionClaim, SecretFailure>> finishSeedDeletion(
   SecretsDatabase database,
-  Fingerprint parent,
-) async {
+  Fingerprint parent, {
+  required bool reclaim,
+}) async {
+  final SeedDeletionClaim claim;
+  switch (await boundary(
+    () => claimSeedDeletion(database, parent, reclaim: reclaim),
+    orElse: StoreSecretFailure.new,
+  )) {
+    case Ok(:final value):
+      claim = value;
+    case Err(:final failure):
+      return Err(failure);
+  }
+  if (claim != SeedDeletionClaim.claimed) return Ok(claim);
   if (await SecretRepository().trash(parent) case Err(:final failure)) {
     return Err(failure);
   }
-  return boundary(
-    () => (database.delete(
-      database.pendingSeedDeletions,
-    )..where((row) => row.fingerprint.equals(parent.hex))).go(),
+  return (await boundary(
+    () => clearSeedDeletion(database, parent),
     orElse: StoreSecretFailure.new,
-  );
+  )).map((_) => SeedDeletionClaim.claimed);
 }
 
 @internal
@@ -261,9 +283,6 @@ final class SecretsInventory implements WalletInventory {
           await value.close();
           return Err(inventoryReadinessFailure(failure));
         }
-        // A seed deletion decided before a stop finishes now; a keystore
-        // that cannot be written keeps the record for the next opening.
-        await _finishPendingSeedDeletions(value.database);
         final guard = BackupGuard(backupVerification, value.database);
         final ledger = CredentialLedger(value.database);
         final access = AccessRepository(value.database, guard, ledger);
@@ -293,17 +312,6 @@ final class SecretsInventory implements WalletInventory {
                 );
             }
         }
-    }
-  }
-
-  static Future<void> _finishPendingSeedDeletions(
-    SecretsDatabase database,
-  ) async {
-    final pending = await database.select(database.pendingSeedDeletions).get();
-    for (final row in pending) {
-      final parent = Fingerprint.tryParse(row.fingerprint);
-      if (parent == null) continue;
-      final _ = await finishSeedDeletion(database, parent);
     }
   }
 

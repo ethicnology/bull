@@ -49,6 +49,12 @@ class PendingSeedDeletions extends Table {
 
   TextColumn get fingerprint => text()();
 
+  /// Taken by the run deleting the words now. A registration with words
+  /// proved after the decision supersedes an unclaimed deletion and reads a
+  /// claimed one as absent; a run under the seed's custody lease reclaims
+  /// what a stopped run left.
+  BoolColumn get claimed => boolean().withDefault(const Constant(false))();
+
   @override
   Set<Column> get primaryKey => {fingerprint};
 }

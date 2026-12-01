@@ -585,16 +585,95 @@ Future<int?> seedRevokedAt(SecretsDatabase database, String secret) async =>
         )..where((row) => row.fingerprint.equals(secret))).getSingleOrNull())
         ?.revokedAt;
 
-/// Whether [secret]'s words are pending deletion; such a seed reads as
-/// absent to every view.
-Future<bool> seedDeletionPending(
+/// A pending seed deletion as a registration sees it.
+enum SeedDeletionState {
+  /// None: the seed is not being deleted.
+  none,
+
+  /// Decided but not running: fresh words supersede it.
+  unclaimed,
+
+  /// Running now: the seed reads as absent.
+  claimed,
+}
+
+/// The pending deletion of [secret], if any.
+Future<SeedDeletionState> pendingSeedDeletion(
   SecretsDatabase database,
   String secret,
-) async =>
-    await (database.select(
+) async => switch (await (database.select(
+  database.pendingSeedDeletions,
+)..where((row) => row.fingerprint.equals(secret))).getSingleOrNull()) {
+  null => SeedDeletionState.none,
+  final row when row.claimed => SeedDeletionState.claimed,
+  _ => SeedDeletionState.unclaimed,
+};
+
+/// What claiming a pending seed deletion found.
+enum SeedDeletionClaim {
+  /// Nothing to delete: no record, or something holds the seed again and
+  /// the record was superseded.
+  gone,
+
+  /// Another run holds it.
+  busy,
+
+  /// This run holds it and may delete the words.
+  claimed,
+}
+
+/// Claims the pending deletion of [secret] for one run, in one serialized
+/// transaction that re-checks no view or wallet row holds the seed again,
+/// and voids every proof of it so far. [reclaim] takes a claim a stopped run
+/// left; only a caller holding the seed's custody lease passes it.
+Future<SeedDeletionClaim> claimSeedDeletion(
+  SecretsDatabase database,
+  Fingerprint secret, {
+  required bool reclaim,
+}) => inventoryWriteTransaction(database, () async {
+  await serializeInventoryWrites(database);
+  final row = await (database.select(
+    database.pendingSeedDeletions,
+  )..where((row) => row.fingerprint.equals(secret.hex))).getSingleOrNull();
+  if (row == null) return SeedDeletionClaim.gone;
+  final holders = await (database.select(
+    database.viewMembers,
+  )..where((row) => row.member.equals('secret:${secret.hex}'))).get();
+  final wallets = await (database.select(
+    database.wallets,
+  )..where((row) => row.secretFingerprint.equals(secret.hex))).get();
+  if (holders.isNotEmpty || wallets.isNotEmpty) {
+    await (database.delete(
       database.pendingSeedDeletions,
-    )..where((row) => row.fingerprint.equals(secret))).getSingleOrNull() !=
-    null;
+    )..where((row) => row.fingerprint.equals(secret.hex))).go();
+    return SeedDeletionClaim.gone;
+  }
+  if (row.claimed && !reclaim) return SeedDeletionClaim.busy;
+  await (database.update(database.pendingSeedDeletions)
+        ..where((row) => row.fingerprint.equals(secret.hex)))
+      .write(const PendingSeedDeletionsCompanion(claimed: Value(true)));
+  await revokeSeedProofs(database, secret);
+  return SeedDeletionClaim.claimed;
+});
+
+/// Clears the claimed pending deletion of [secret] once its words are gone,
+/// and voids every proof made while they were being deleted.
+Future<void> clearSeedDeletion(SecretsDatabase database, Fingerprint secret) =>
+    inventoryWriteTransaction(database, () async {
+      await serializeInventoryWrites(database);
+      await (database.delete(
+        database.pendingSeedDeletions,
+      )..where((row) => row.fingerprint.equals(secret.hex) & row.claimed)).go();
+      await revokeSeedProofs(database, secret);
+    });
+
+/// The seeds whose words are pending deletion.
+Future<List<Fingerprint>> pendingSeedDeletions(
+  SecretsDatabase database,
+) async => [
+  for (final row in await database.select(database.pendingSeedDeletions).get())
+    ?Fingerprint.tryParse(row.fingerprint),
+];
 
 final class _NoSuchView implements Exception {
   const _NoSuchView();

@@ -9,6 +9,7 @@ import 'secrets_inventory.dart'
     show
         SecretsInventory,
         SeedDeletion,
+        SeedDeletionClaim,
         ViewCustody,
         custodyReferencesOf,
         viewCustodyOf;
@@ -137,8 +138,14 @@ class SeedReferences {
           return const Err(ParentCustodyDeletionFailure());
       }
       if (lease.markDeleting() case Err(:final failure)) return Err(failure);
-      if (await view.finishDeletion(parent) case Err()) {
-        return const Err(ParentCustodyDeletionFailure());
+      // Under this lease the run may reclaim a claim a stopped one left.
+      switch (await view.finishDeletion(parent, reclaim: true)) {
+        case Ok(value: SeedDeletionClaim.claimed):
+          break;
+        case Ok():
+          return const Ok(null);
+        case Err():
+          return const Err(ParentCustodyDeletionFailure());
       }
       if (lease.markDeleted() case Err()) {
         return const Err(ParentCustodyDeletionFailure());
@@ -154,6 +161,35 @@ class SeedReferences {
     }
     return const Ok(null);
   });
+
+  /// Finishes every seed deletion decided but not completed, each under its
+  /// seed's custody lease: a stop, a keystore failure or a busy lease left
+  /// it. A seed something holds again keeps its words. Run at start.
+  Future<void> finishPendingDeletions() async {
+    final view = _view;
+    if (view == null) return;
+    final List<Fingerprint> pending;
+    switch (await view.pending()) {
+      case Ok(:final value):
+        pending = value;
+      case Err():
+        return;
+    }
+    for (final parent in pending) {
+      final _ = await admission.runExclusive<void>(parent, (lease) async {
+        switch (await view.finishDeletion(parent, reclaim: true)) {
+          case Ok(value: SeedDeletionClaim.claimed):
+            if (lease.readState() case Ok(value: ParentCustodyState.ready)) {
+              final _ = lease.markDeleting();
+            }
+            final _ = lease.markDeleted();
+          case Ok() || Err():
+            break;
+        }
+        return const Ok(null);
+      });
+    }
+  }
 
   /// Whether any owner still refers to [seed], as [deleteUnreferenced] judges
   /// it. The decision is the only thing published, and an unreadable reference
