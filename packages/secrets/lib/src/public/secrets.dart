@@ -87,7 +87,7 @@ final class Secrets {
     )).map((info) => _handle(info, scope, made: true)),
   );
 
-  /// Imports user-supplied words and returns a newly stored secret. The caller must release its input afterwards. Invalid words return [InvalidMnemonicFailure]; an existing secret returns [SecretAlreadyExistsFailure] without changing storage.
+  /// Imports user-supplied words and returns a newly stored secret. The caller must release its input afterwards. Invalid words return [InvalidMnemonicFailure]; an existing secret of the view in use returns [SecretAlreadyExistsFailure] without changing storage. With several views, words of a seed only other views hold return it as a fresh import would, without changing storage.
   ///
   /// With [acceptOnly], words that derive to any other fingerprint return [FingerprintMismatchFailure] and nothing is written.
   @useResult
@@ -96,15 +96,24 @@ final class Secrets {
     required Language language,
     String? passphrase,
     Set<Fingerprint>? acceptOnly,
-  }) => _write(
-    (scope) async => (await _repository.store(
+  }) => _write((scope) async {
+    final stored = await _repository.store(
       words: words,
       language: language,
       passphrase: passphrase,
       rejectExisting: true,
       acceptOnly: acceptOnly,
-    )).map((info) => _handle(info, scope, made: true)),
-  );
+    );
+    // The words are the proof. Those of a seed only views outside this
+    // session hold import like new ones, so nothing tells such a seed apart.
+    if (stored case Err(failure: SecretAlreadyExistsFailure(:final id))) {
+      if (!await _authority.mayUse(scope.token, id)) {
+        return (await _repository.describe(id))
+            .map((info) => _handle(info, scope, made: true));
+      }
+    }
+    return stored.map((info) => _handle(info, scope, made: true));
+  });
 
   // ----------------------------------------------------------------- queries
 

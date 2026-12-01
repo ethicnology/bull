@@ -200,7 +200,8 @@ final class ViewAdministration {
     return result;
   }
 
-  /// Deletes a view other than the one in use, and never the last one.
+  /// Deletes a view other than the one in use, and never the last one. A
+  /// view holding a seed that no other opened view holds stays.
   @useResult
   Future<Result<void, SecretFailure>> delete(ViewId id) async {
     if (_stale) return const Err(inventorySessionChangedFailure);
@@ -208,7 +209,10 @@ final class ViewAdministration {
     final inUse = _inventory._authority.current?.activeView;
     if (inUse == id.value) return const Err(viewInUseFailure);
     final result = await _inventory._inSession(
-      (_, _) => _inventory._administration.delete(id.value),
+      (_, _) => _inventory._administration.delete(
+        id.value,
+        opened: {for (final view in _views.views) view.id.value},
+      ),
       preserveCommittedCommand: true,
       expect: _token,
     );
@@ -240,13 +244,17 @@ final class ViewAdministration {
     );
   }
 
-  /// Removes a seed from the view in use when another view still holds it.
+  /// Removes a seed from the view in use when another view this session
+  /// opened still holds it. Views it did not open are never consulted.
   @useResult
   Future<Result<void, SecretFailure>> detach(Fingerprint secret) async {
     if (_stale) return const Err(inventorySessionChangedFailure);
     return _inventory._inSession(
-      (_, view) =>
-          _inventory._administration.detach(view: view, secret: secret),
+      (_, view) => _inventory._administration.detach(
+        view: view,
+        secret: secret,
+        opened: {for (final view in _views.views) view.id.value},
+      ),
       preserveCommittedCommand: true,
       expect: _token,
     );

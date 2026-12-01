@@ -102,8 +102,6 @@ void main() {
       'UnreadableWalletFailure',
       'WalletRegistrationNotFoundFailure',
       'WalletAlreadyRegisteredFailure',
-      'SecretOwnedByAnotherViewFailure',
-      'SharedWithOtherViewFailure',
       'ViewsUnsupportedFailure',
     };
     final offenders = <String>[];
@@ -383,7 +381,6 @@ import 'package:bip39_mnemonic/bip39_mnemonic.dart'
       'LastViewFailure',
       'InvalidViewNameFailure',
       'ViewsUnsupportedFailure',
-      'SharedWithOtherViewFailure',
       'MixedViewProtectionFailure',
       'ViewProtectionConflictFailure',
       'PinRemovalRefusedFailure',
@@ -393,7 +390,6 @@ import 'package:bip39_mnemonic/bip39_mnemonic.dart'
       'BackupStateUnavailableFailure',
       'BackupVerifierUnboundFailure',
       'SecretAlreadyExistsFailure',
-      'SecretOwnedByAnotherViewFailure',
       'SecretNotFoundFailure',
       'FetchSecretFailure',
       'StoreSecretFailure', 'TrashSecretFailure', 'KeystoreLockedFailure',

@@ -565,20 +565,42 @@ final class SecretsInventory implements WalletInventory {
   /// and its membership are not published; a retry prepares its properties.
   /// When passed true, the callback must preserve backup evidence belonging to
   /// the existing secret member and refuse a conflicting wallet identity.
+  ///
+  /// With several views, a locally signing wallet whose seed the view does not
+  /// hold needs the words supplied in this session. A wallet only other views
+  /// list joins this view by membership alone, with the outcome of a fresh
+  /// registration; its row is kept and the callback is not called.
   @useResult
   Future<Result<void, SecretFailure>> registerWallet(
     RegisteredWallet wallet, {
     Future<Result<void, SecretFailure>> Function(bool existingSecretMember)?
     prepareProperties,
   }) => _inSession(
-    (_, view) => _wallets.register(
+    (_, view) => _register(wallet, view, prepareProperties),
+    preserveCommittedCommand: true,
+  );
+
+  Future<Result<void, SecretFailure>> _register(
+    RegisteredWallet wallet,
+    String view,
+    Future<Result<void, SecretFailure>> Function(bool existingSecretMember)?
+    prepareProperties,
+  ) async {
+    final token = _authority.current;
+    final secret = Fingerprint.tryParse(wallet.secretFingerprint ?? '');
+    // The words of a seed the session generated, imported or found, or of one
+    // its view holds: never inferred from a public fingerprint.
+    final proven =
+        secret == null ||
+        (token != null && await _authority.mayUse(token, secret));
+    return _wallets.register(
       wallet,
       view: view,
       guard: _guard,
+      secretProven: proven,
       prepareProperties: prepareProperties,
-    ),
-    preserveCommittedCommand: true,
-  );
+    );
+  }
 
   @useResult
   Future<Result<void, SecretFailure>> setWalletProperties({
@@ -597,6 +619,8 @@ final class SecretsInventory implements WalletInventory {
     preserveCommittedCommand: true,
   );
 
+  /// Takes the wallet out of the view in use. Its row is deleted only when no
+  /// other view lists it; the outcome is the same either way.
   @useResult
   Future<Result<void, SecretFailure>> removeWallet(String id) => _inSession(
     (_, view) => _wallets.remove(view: view, id: id),

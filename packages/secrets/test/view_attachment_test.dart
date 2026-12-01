@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:primitives/primitives.dart';
 import 'package:secrets/secrets.dart'
-    show SecretFailure, SecretOwnedByAnotherViewFailure;
+    show SecretFailure, SecretNotFoundFailure, Secrets;
 import 'package:secrets/storage.dart';
 
 import 'support/view_fixture.dart';
@@ -14,7 +14,8 @@ void _suite() {
   late ViewFixture fixture;
   late SessionAuthority authority;
   late SecretsInventory inventory;
-  final owned = viewWallet('owned', signer: 'local', fingerprint: 'aaaaaaaa');
+  late Secrets secrets;
+  late RegisteredWallet owned;
 
   setUp(() async {
     fixture = await ViewFixture.create();
@@ -29,7 +30,13 @@ void _suite() {
         authority: authority,
       ),
     );
+    secrets = Secrets(
+      scratchDirectory: () async => fixture.directory.path,
+      authority: authority,
+    );
     authority.grant('all');
+    final seed = ok(await secrets.generate()).id;
+    owned = viewWallet('owned', signer: 'local', fingerprint: seed.hex);
     ok(await inventory.registerWallet(owned));
   });
 
@@ -46,13 +53,13 @@ void _suite() {
     final claim = viewWallet(
       'claim',
       signer: 'local',
-      fingerprint: 'aaaaaaaa',
+      fingerprint: present(owned.secretFingerprint),
       network: 'bitcoinRegtest',
     );
     final result = await inventory.registerWallet(claim);
     expect(
       (result as Err<void, SecretFailure>).failure,
-      isA<SecretOwnedByAnotherViewFailure>(),
+      isA<SecretNotFoundFailure>(),
     );
     expect(ok(await inventory.listWallets()), isEmpty);
     expect(ok(await inventory.referencedFingerprints()), isEmpty);
@@ -66,22 +73,35 @@ void _suite() {
     final sibling = viewWallet(
       'sibling',
       signer: 'local',
-      fingerprint: 'aaaaaaaa',
+      fingerprint: present(owned.secretFingerprint),
       network: 'bitcoinMainnet',
     );
     ok(await inventory.registerWallet(sibling));
     expect(ok(await inventory.listWallets()), hasLength(2));
   });
 
-  test('a secret nobody holds registers in the active view', () async {
+  test('a secret whose words the session supplied registers in the active '
+      'view', () async {
     authority.grant('b');
+    final fresh = ok(await secrets.generate()).id;
     ok(
       await inventory.registerWallet(
-        viewWallet('fresh', signer: 'local', fingerprint: 'bbbbbbbb'),
+        viewWallet('fresh', signer: 'local', fingerprint: fresh.hex),
       ),
     );
-    expect(ok(await inventory.referencedFingerprints()).map((f) => f.hex), [
-      'bbbbbbbb',
-    ]);
+    expect(ok(await inventory.referencedFingerprints()), [fresh]);
+  });
+
+  test('a fingerprint the session never proved is refused, held by no view '
+      'or not', () async {
+    authority.grant('b');
+    final result = await inventory.registerWallet(
+      viewWallet('named', signer: 'local', fingerprint: 'bbbbbbbb'),
+    );
+    expect(
+      (result as Err<void, SecretFailure>).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+    expect(ok(await inventory.listWallets()), isEmpty);
   });
 }
