@@ -417,4 +417,17 @@ void _suite() {
     expect(outcomes[true], outcomes[false]);
     expect(outcomes[false], 'ok');
   });
+
+  test('a registration resting on words no longer stored is refused under '
+      'the write lock', () async {
+    second.authority.grant('b');
+    final seed = await second.takeWords();
+    // The words disappear between the proof and the registration.
+    (FlutterSecureStoragePlatform.instance as FakeSecureStoragePlatform).entries
+        .remove('seed_${seed.hex}');
+    expect(
+      (await second.inventory.registerWallet(_wallet(seed)) as Err).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+  });
 }
