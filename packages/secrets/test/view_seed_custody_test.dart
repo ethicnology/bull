@@ -23,12 +23,22 @@ void main() => multiViewSuite(_suite);
 final class _Evidence implements InventoryBackupVerification {
   bool tested = true;
 
+  /// Runs once at the next verification, between a deletion's first reads
+  /// and its decision.
+  Future<void> Function()? meanwhile;
+
   @override
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
     String? view,
-  }) async => Ok(tested ? BackupProof.verified : BackupProof.missing);
+  }) async {
+    if (meanwhile case final run?) {
+      meanwhile = null;
+      await run();
+    }
+    return Ok(tested ? BackupProof.verified : BackupProof.missing);
+  }
 }
 
 const _words = [
@@ -441,26 +451,32 @@ void _suite() {
     );
   });
 
-  test('a seed deletion carried from one view never decides in the view '
-      'that replaced it', () async {
-    final seed = await first.takeWords();
-    ok(await first.inventory.registerWallet(_wallet(seed)));
-    ok(await first.inventory.removeWallet(_wallet(seed).id));
-    final started = present(first.authority.current);
-    // B, opened in the same session as All, holds the seed too, no wallet.
-    final opened = present(first.inventory.openedViews);
-    ok(await opened.administration.attach(seed, to: const ViewId('b')));
-    ok(await opened.activate(const ViewId('b')));
-    expect(
-      await first.references.deleteUnreferenced(
-        first.secrets,
-        seed,
-        session: started,
-      ),
-      isA<Err<void, ParentCustodyFailure>>(),
-    );
-    expect(ok(await first.secrets.fetch(seed)).id, seed, reason: 'B kept it');
-  });
+  for (final carried in [true, false]) {
+    test('a seed deletion ${carried ? 'carried' : 'started'} in one view '
+        'never decides in the view that replaced it', () async {
+      final seed = await first.takeWords();
+      ok(await first.inventory.registerWallet(_wallet(seed)));
+      ok(await first.inventory.removeWallet(_wallet(seed).id));
+      final started = present(first.authority.current);
+      // B, opened in the same session as All, holds the seed too, no wallet.
+      final opened = present(first.inventory.openedViews);
+      ok(await opened.administration.attach(seed, to: const ViewId('b')));
+      // The switch lands after the deletion's first reads, before its
+      // decision: only the decision's own session check can refuse it.
+      evidence.meanwhile = () async =>
+          ok(await opened.activate(const ViewId('b')));
+      expect(
+        await first.references.deleteUnreferenced(
+          first.secrets,
+          seed,
+          session: carried ? started : null,
+        ),
+        isA<Err<void, ParentCustodyFailure>>(),
+      );
+      expect(evidence.meanwhile, isNull, reason: 'the reads passed');
+      expect(ok(await first.secrets.fetch(seed)).id, seed, reason: 'B kept it');
+    });
+  }
 
   test('a view that left a shared seed finds its words no more than after '
       'an unshared deletion', () async {
