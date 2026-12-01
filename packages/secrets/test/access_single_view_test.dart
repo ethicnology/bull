@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:primitives/primitives.dart';
-import 'package:secrets/secrets.dart' show ViewId, ViewsUnsupportedFailure;
+import 'package:secrets/secrets.dart'
+    show AccessRefusedFailure, ViewId, ViewsUnsupportedFailure;
 import 'package:secrets/src/crypto/access_verifier.dart';
 import 'package:secrets/storage.dart';
 
@@ -75,7 +76,7 @@ void main() {
     'changing the PIN keeps one credential and forgets the old PIN',
     () async {
       await unlock('1111');
-      ok(await inventory.setCredential('2222'));
+      ok(await inventory.setCredential('2222', currentPin: '1111'));
       expect(await fixture.credentialRows(), 1);
       await inventory.lock();
       expect((await unlock('1111')).accepted, isFalse);
@@ -86,7 +87,7 @@ void main() {
 
   test('removing the PIN opens the view without one, as before', () async {
     await unlock('1111');
-    ok(await inventory.removeCredential());
+    ok(await inventory.removeCredential(currentPin: '1111'));
     expect(ok(await inventory.isProtected()), isFalse);
     expect(await fixture.credentialRows(), 0);
     await inventory.lock();
@@ -96,7 +97,7 @@ void main() {
   test('a build with one view has no different PIN per view', () async {
     await unlock('1111');
     final refused = await present(inventory.openedViews).administration
-        .setPin(const ViewId('all'), '2222');
+        .setPin(const ViewId('all'), '2222', currentPin: '1111');
     expect((refused as Err).failure, isA<ViewsUnsupportedFailure>());
     await inventory.lock();
     expect((await unlock('1111')).accepted, isTrue);
@@ -107,11 +108,55 @@ void main() {
     await fixture.sqlWhileOpen(inventory, [
       'UPDATE credentials SET failed_attempts = 2',
     ]);
-    ok(await inventory.setCredential('1111'));
+    ok(await inventory.setCredential('1111', currentPin: '1111'));
     expect(await fixture.credentialRows(), 1);
     final counters = present((await fixture.credentials())['all']);
     expect((counters.attempts, counters.until), (0, null));
     await inventory.lock();
     expect((await unlock('1111')).accepted, isTrue);
+  });
+
+  group('a change of PIN proves the current one like an unlock', () {
+    setUp(() async => unlock('1111'));
+
+    Future<int> stored() async =>
+        present((await fixture.credentials())['all']).attempts;
+
+    test('a wrong current PIN is counted and refuses the change', () async {
+      final refused = await inventory.setCredential('2222', currentPin: '0000');
+      expect((refused as Err).failure, isA<AccessRefusedFailure>());
+      expect(await stored(), 1);
+      final missing = await inventory.setCredential('2222');
+      final refusal = (missing as Err).failure;
+      expect(refusal, isA<AccessRefusedFailure>());
+      expect(
+        (refusal as AccessRefusedFailure).remaining,
+        isNull,
+        reason: 'no PIN given, no deadline shown',
+      );
+      expect(await stored(), 1, reason: 'nothing compared, nothing counted');
+      await inventory.lock();
+      expect((await unlock('2222')).accepted, isFalse);
+      expect((await unlock('1111')).accepted, isTrue);
+    });
+
+    test('a cooldown refuses the change without comparing', () async {
+      await fixture.cool('all');
+      final refused = await inventory.setCredential('2222', currentPin: '1111');
+      final failure = (refused as Err).failure;
+      expect(failure, isA<AccessRefusedFailure>());
+      expect(
+        (failure as AccessRefusedFailure).remaining,
+        greaterThan(Duration.zero),
+      );
+      expect(await stored(), 4);
+    });
+
+    test('a wrong current PIN refuses the removal', () async {
+      final refused = await inventory.removeCredential(currentPin: '0000');
+      expect((refused as Err).failure, isA<AccessRefusedFailure>());
+      expect(ok(await inventory.isProtected()), isTrue);
+      expect(await stored(), 1);
+    }, skip: multiViewSupported ? 'a build with views refuses removal' : false);
   });
 }

@@ -155,7 +155,9 @@ class PinCodeSettingBloc
     Emitter<PinCodeSettingState> emit,
   ) async {
     final revocations = _revocations;
-    final result = await _deletePinCodeUsecase.execute();
+    final result = await _deletePinCodeUsecase.execute(
+      currentPin: event._currentPin,
+    );
     if (revocations != _revocations) return;
     switch (result) {
       case Ok():
@@ -260,7 +262,10 @@ class PinCodeSettingBloc
 
     emit(state.copyWith(isConfirming: true));
     final revocations = _revocations;
-    final result = await _setPinCodeUsecase.execute(state.pinCode);
+    final result = await _setPinCodeUsecase.execute(
+      state.pinCode,
+      currentPin: event._currentPin,
+    );
     if (revocations != _revocations) return;
     switch (result) {
       case Ok():

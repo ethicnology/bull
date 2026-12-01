@@ -38,7 +38,11 @@ class PinCodeSettingPinCodeConfirmationNumberRemoved
 }
 
 class PinCodeSettingPinCodeConfirmed extends PinCodeSettingEvent {
-  const PinCodeSettingPinCodeConfirmed();
+  /// The current PIN, proven again by the change: read only by the handler,
+  /// never exposed and never kept in state.
+  final String? _currentPin;
+
+  const PinCodeSettingPinCodeConfirmed({this._currentPin});
 }
 
 class PinCodeSettingPinCodeObscureToggled extends PinCodeSettingEvent {
@@ -50,5 +54,9 @@ class PinCodeCreate extends PinCodeSettingEvent {
 }
 
 class PinCodeDelete extends PinCodeSettingEvent {
-  const PinCodeDelete();
+  /// The current PIN, proven again by the removal: read only by the handler,
+  /// never exposed and never kept in state.
+  final String? _currentPin;
+
+  const PinCodeDelete({this._currentPin});
 }

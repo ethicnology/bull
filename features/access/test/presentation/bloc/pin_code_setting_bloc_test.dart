@@ -51,6 +51,45 @@ void main() {
     },
   );
 
+  test(
+    'the PIN verified at the unlock step is proven again by a removal',
+    () async {
+      final delete = MockDeletePinCodeUsecase();
+      final isSet = MockIsPinCodeSetUsecase();
+      when(() => delete.execute(currentPin: any(named: 'currentPin')))
+          .thenAnswer((_) async => const Ok(null));
+      when(() => isSet.execute()).thenAnswer((_) async => const Ok(true));
+      final bloc = PinCodeSettingBloc(
+        setPinCodeUsecase: MockSetPinCodeUsecase(),
+        deletePinCodeUsecase: delete,
+        isPinCodeSetUsecase: isSet,
+        checkBackupUsecase: MockCheckPinBackupUsecase(),
+        lockChanges: const Stream<bool>.empty(),
+      );
+      await bloc.stream.firstWhere(
+        (s) => s.status == PinCodeSettingStatus.unlock,
+      );
+      final seen = <String>[];
+      final watch = bloc.stream.listen((s) => seen.add(s.toString()));
+      bloc.add(const PinCodeSettingStarted());
+      await bloc.stream.firstWhere(
+        (s) => s.status == PinCodeSettingStatus.settings,
+      );
+      bloc.add(const PinCodeDelete(currentPin: '1234'));
+      await bloc.stream.firstWhere(
+        (s) => s.status == PinCodeSettingStatus.deleted,
+      );
+      verify(() => delete.execute(currentPin: '1234')).called(1);
+      await watch.cancel();
+      expect(
+        [...seen, bloc.state.toString()].where((s) => s.contains('1234')),
+        isEmpty,
+        reason: 'the current PIN passes through the event, never the state',
+      );
+      await bloc.close();
+    },
+  );
+
   // The backup check gates whether the user is allowed to set a PIN at all.
   // If it cannot be answered, the safe answer is "not backed up": telling
   // someone their funds are backed up when we do not know is the one outcome

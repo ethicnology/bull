@@ -142,8 +142,13 @@ final class _Installation {
     );
     if (mineHolds) evidence.record(await installation.holdWallets());
     ok(await inventory.setCredential('1111'));
-    ok(await views().administration.setPin(mine.id, '2222'));
-    ok(await views().administration.setPin(other.id, '2222'));
+    ok(
+      await views().administration.setPin(mine.id, '2222', currentPin: '1111'),
+    );
+    // The current PIN asked is the view in use's, Mine's, now 2222.
+    ok(
+      await views().administration.setPin(other.id, '2222', currentPin: '2222'),
+    );
     await inventory.lock();
     final opened = present(ok(await inventory.authenticate('2222')).views);
     expect(opened.views.map((view) => view.name), ['Mine', 'Other']);

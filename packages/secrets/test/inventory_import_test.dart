@@ -333,7 +333,7 @@ void main() {
           (await inventory.unlock(pin)).fold((v) => v.accepted, (_) => null),
           isTrue,
         );
-        _expectOk(await inventory.removeCredential());
+        _expectOk(await inventory.removeCredential(currentPin: pin));
         await inventory.close();
 
         final reopened = await open();
@@ -384,13 +384,20 @@ void main() {
         file: destination,
         admission: runtimeAdmission,
       ) as Ok<SecretsInventory, DatabaseOpenFailure>).value;
-      expect(
-        (await inventory.accessStatus()).fold(
-          (v) => v.failedAttempts,
-          (_) => -1,
-        ),
-        3,
+      // Reconciled on open: the stored counter is the greater of the live
+      // credential's and the legacy one, whatever a build shows of it.
+      final reconciled = await InventoryStore.open(
+        destination,
+        runtimeAdmission,
+        existing: true,
       );
+      final counters =
+          (reconciled as Ok<InventoryStore, DatabaseOpenFailure>).value;
+      final stored = await counters.database
+          .customSelect('SELECT failed_attempts AS n FROM credentials')
+          .get();
+      await counters.close();
+      expect(stored.map((row) => row.read<int>('n')), [3]);
       expect(
         (await inventory.unlock(pin)).fold((v) => v.accepted, (_) => null),
         isTrue,

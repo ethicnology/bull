@@ -112,6 +112,67 @@ final class CredentialLedger {
     return matched;
   }
 
+  /// Verifies [current] like an unlock entry: every credential derived, those
+  /// not cooling compared. It is accepted only when it matches [id], the
+  /// credential of the view in use, which alone is forgiven and settles what
+  /// it owes, as an unlock of it would. Any other outcome, a match on another
+  /// credential included, charges every compared credential once and forgives
+  /// nothing. Returns null when accepted, else the
+  /// refusal: its remaining time is the installation-wide value the unlock
+  /// status shows, so it tells nothing about any one credential. A missing
+  /// [current] is refused with no comparison, no charge and no deadline.
+  Future<({Duration? remaining})?> verifyCurrent(
+    String? current,
+    String id,
+  ) async {
+    if (current == null) return (remaining: null);
+    final rows = await bounded(await this.rows());
+    if (!rows.any((row) => row.id == id)) throw const InvalidAccessState();
+    final byId = {for (final row in rows) row.id: row};
+    final compared = {
+      for (final row in rows)
+        if (!cooling(row)) row.id,
+    };
+    final matched = await matches(current, rows, compared);
+    // Only the credential of the view in use can pass. Anything else,
+    // including a match on another credential, is a miss for every compared
+    // credential, so the two leave the same state and the same answer.
+    if (!matched.contains(id)) {
+      for (final changed in compared) {
+        final row = byId[changed];
+        if (row != null) await write(charged(row));
+      }
+      final after = await this.rows();
+      return (remaining: attempt(after, accepted: false).remaining);
+    }
+    final settled = unlockOutcome(
+      compared: compared,
+      matched: matched,
+      listings: {id: await skips(id)},
+    );
+    final outcome = (
+      charged: settled.charged,
+      forgiven: {id},
+      unlisted: settled.unlisted,
+    );
+    for (final (listing, listed) in outcome.unlisted) {
+      await unlist(listing, listed);
+    }
+    for (final changed in outcome.charged) {
+      final row = byId[changed];
+      if (row != null) byId[changed] = charged(row);
+    }
+    for (final changed in outcome.forgiven) {
+      final row = byId[changed];
+      if (row != null) byId[changed] = forgiven(row);
+    }
+    for (final changed in {...outcome.charged, ...outcome.forgiven}) {
+      final row = byId[changed];
+      if (row != null) await write(row);
+    }
+    return null;
+  }
+
   /// What an unlock does to the counters: with no match every compared
   /// credential is charged. With a match the matching credentials are
   /// forgiven, and each credential that a matching row lists, that was
@@ -179,36 +240,43 @@ final class CredentialLedger {
   /// [opened]: a credential in its cooldown is skipped, never waited for; the
   /// others are charged if none matches, or the match is forgiven.
   ///
-  /// The credentials of [opened] are derived like every row but never
-  /// compared or charged. A PIN equal to one of them is written as a row of
-  /// its own, and the next unlock with that PIN matches both and merges them,
-  /// so the views share it from then on without a proposal ever comparing a
-  /// credential the session already holds.
+  /// The credentials of [opened] are compared too, with no accounting of
+  /// their own: the session already holds their PINs, so a match teaches it
+  /// nothing, and like any match it charges no other credential. A PIN equal
+  /// to one of them joins it, preferred to an unopened match.
   ///
-  /// The fresh verifier is always derived, so a match and a non-match cost the
-  /// same number of derivations.
+  /// Every row is derived and the fresh verifier always is, so a match and a
+  /// non-match cost the same number of derivations.
   Future<CredentialProposal> propose(String pin, Set<String> opened) async {
     final rows = await bounded(await this.rows());
     final salt = AccessVerifier.newSalt();
     final verifier = await AccessVerifier.derive(pin, salt);
     final skipped = <String>{};
     final compared = <String>{};
+    final held = <String>{};
     for (final row in rows) {
-      if (opened.contains(row.id)) continue;
+      if (opened.contains(row.id)) {
+        held.add(row.id);
+        continue;
+      }
       (cooling(row) ? skipped : compared).add(row.id);
     }
-    final unopened = await matches(pin, rows, compared);
+    final matched = await matches(pin, rows, {...held, ...compared});
+    final unopened = matched.intersection(compared);
+    // Like an unlock: a PIN that matches any credential charges none, and
+    // forgives the unopened ones it matched.
     for (final row in rows) {
       if (!compared.contains(row.id)) continue;
       await write(
-        unopened.isEmpty
+        matched.isEmpty
             ? charged(row)
             : unopened.contains(row.id)
             ? forgiven(row)
             : row,
       );
     }
-    final join = ([...unopened]..sort()).firstOrNull;
+    final own = [...matched.intersection(held)]..sort();
+    final join = own.firstOrNull ?? ([...unopened]..sort()).firstOrNull;
     return CredentialProposal._(join, skipped, salt, verifier);
   }
 
