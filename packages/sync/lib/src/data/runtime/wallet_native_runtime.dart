@@ -757,9 +757,14 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   /// logged and left for the next start: it never blocks the other wallets.
   /// Before an import of [only] its failure refuses that import, which must
   /// not adopt the removed incarnation.
-  Future<void> _replayCleanups({WalletKey? only}) async {
+  ///
+  /// Cleanups of the wallets in [skip] are left owed and their keys returned.
+  Future<Set<WalletKey>> _replayCleanups({
+    WalletKey? only,
+    Set<WalletKey> skip = const {},
+  }) async {
     final cleanups = _cleanups;
-    if (cleanups == null) return;
+    if (cleanups == null) return const {};
     final List<NativeCleanup> owed;
     switch (await cleanups.pending()) {
       case Ok(:final value):
@@ -767,10 +772,15 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
       case Err(:final failure):
         if (only != null) throw WalletSnapshotException(failure);
         log.warning('Native cleanup replay deferred reason=records');
-        return;
+        return const {};
     }
+    final skipped = <WalletKey>{};
     for (final cleanup in owed) {
       if (only != null && cleanup.key != only) continue;
+      if (skip.contains(cleanup.key)) {
+        skipped.add(cleanup.key);
+        continue;
+      }
       if (only != null) {
         await _cleanUp(cleanup);
         continue;
@@ -781,6 +791,7 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
         log.warning('Native cleanup deferred network=${cleanup.key.network}');
       }
     }
+    return skipped;
   }
 
   /// Runs [cleanup] on its recorded generation only. Several runs of one
@@ -823,14 +834,22 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   }
 
   Future<void> _provision() async {
-    await _replayCleanups();
     final services = await _services;
     final descriptors = _value(await _catalog.list());
     final catalogKeys = descriptors.map((descriptor) => descriptor.key).toSet();
+    // A cleanup owed for a wallet the catalog names again belongs to that
+    // registration: it is replaced below, never replayed as a removal.
+    final replacing = await _replayCleanups(skip: catalogKeys);
     _unavailable.removeWhere((key, _) => !catalogKeys.contains(key));
     for (final descriptor in descriptors) {
       try {
         final state = await _state(services, descriptor.key);
+        if (state != null && replacing.contains(descriptor.key)) {
+          // A registration newer than the owed removal: even over its
+          // tombstone, the row stays and gets a new incarnation.
+          await _create(descriptor.key);
+          continue;
+        }
         if (state?.lifecycle == WalletLifecycle.deleted) {
           // A crash after the tombstone but before catalog removal must not resurrect.
           final result = await services.writer.delete(
@@ -926,25 +945,24 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     // A registration never adopts an incarnation a removal owes a cleanup:
     // that one is deleted first and the wallet starts a new generation, so
     // the registration's outcome never depends on the cleanup's progress.
-    if (_cleanups case final cleanups?
-        when state != null && state.lifecycle == WalletLifecycle.active) {
-      final current = state.stamp.generation;
-      for (final cleanup in _value(await cleanups.pending())) {
-        if (cleanup.key != key ||
-            (cleanup.generation != current &&
-                cleanup.generation != unresolvedNativeGeneration)) {
-          continue;
-        }
-        switch (await services.writer.delete(
-          key,
-          expectedGeneration: current,
+    final owed = <NativeCleanup>[
+      if (_cleanups case final cleanups?)
+        for (final cleanup in _value(await cleanups.pending()))
+          if (cleanup.key == key) cleanup,
+    ];
+    if (state != null &&
+        state.lifecycle == WalletLifecycle.active &&
+        owed.any(
+          (cleanup) =>
+              cleanup.generation == state?.stamp.generation ||
+              cleanup.generation == unresolvedNativeGeneration,
         )) {
-          case Ok() || Err(failure: SyncNotFoundFailure()):
-            _value(await cleanups.done(cleanup));
-          case Err(:final failure):
-            throw WalletSnapshotException(failure);
-        }
-      }
+      _value(
+        await services.writer.delete(
+          key,
+          expectedGeneration: state.stamp.generation,
+        ),
+      );
       state = await _state(services, key);
     }
     _value(
@@ -954,6 +972,17 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
       ),
     );
     _unavailable.remove(key);
+    // Acknowledged only once the new incarnation exists: until then the owed
+    // record is what tells startup that the tombstone predates the registered
+    // row, which it then creates instead of removing as an interrupted
+    // deletion. A failed acknowledgement leaves the record for the next start.
+    if (_cleanups case final cleanups?) {
+      for (final cleanup in owed) {
+        if (await cleanups.done(cleanup) case Err()) {
+          log.warning('Native cleanup acknowledgement deferred');
+        }
+      }
+    }
   }
 
   Future<void> _delete(WalletKey key) async {
