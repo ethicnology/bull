@@ -30,10 +30,11 @@ final class _Cleanups implements NativeCleanupPort {
   final List<NativeCleanup> owed = [];
   final List<NativeCleanup> completed = [];
   bool failDone = false;
+  bool failPending = false;
 
   @override
   Future<Result<List<NativeCleanup>, SyncFailure>> pending() async =>
-      Ok(List.of(owed));
+      failPending ? const Err(SyncStorageFailure()) : Ok(List.of(owed));
 
   @override
   Future<Result<void, SyncFailure>> done(NativeCleanup cleanup) async {
@@ -127,6 +128,7 @@ void main() {
       catalog.rows.remove(key.id);
       return const Ok(null);
     },
+    catalogRemovedFirst: true,
     sync: ElectrumSync(
       connections: _Offline(),
       documentsDirectory: () async => directory.path,
@@ -297,28 +299,50 @@ void main() {
     _value(await runtime.receive(row.key));
   });
 
-  test('a cleanup that runs during an import of the same wallet stays owed '
-      'for that import, across a stop', () async {
+  test('a cleanup another runtime runs during an import of the same wallet '
+      'never costs the imported row its place, across a stop', () async {
+    final importer = open();
+    catalog.rows[row.key.id] = row;
+    _value(await importer.create(row.key));
+    final removed = present(_value(await importer.generation(row.key)));
+    catalog.rows.remove(row.key.id);
+    // The import prepares while the removed incarnation is still active.
+    _value(await importer.prepareCreate(row.key));
+    // Another runtime, a second connection, runs the removal's cleanup to
+    // its end before the import registers.
+    cleanups.owed.add((key: row.key, generation: removed));
+    final other = open();
+    _value(await other.delete(row.key, generation: removed));
+    await other.close();
+    expect(cleanups.owed, isEmpty);
+    // The import registers its row, and the app stops before it creates.
+    catalog.rows[row.key.id] = row;
+    await importer.close();
+    final runtime = open();
+    addTearDown(runtime.close);
+    _value(await runtime.initialize());
+    expect(catalog.rows, contains(row.key.id));
+    expect(
+      present(_value(await runtime.generation(row.key))),
+      greaterThan(removed),
+    );
+    _value(await runtime.receive(row.key));
+  });
+
+  test('a listed wallet over a tombstone keeps its row when the cleanup '
+      'records cannot be read at start', () async {
     var runtime = open();
     catalog.rows[row.key.id] = row;
     _value(await runtime.create(row.key));
     final removed = present(_value(await runtime.generation(row.key)));
-    catalog.rows.remove(row.key.id);
-    // An import prepares while the removed incarnation is still active.
-    _value(await runtime.prepareCreate(row.key));
-    // The removal's late cleanup runs before the import registers.
     cleanups.owed.add((key: row.key, generation: removed));
-    _value(await runtime.delete(row.key, generation: removed));
-    expect(cleanups.owed, [(key: row.key, generation: removed)]);
-    // The import registers its row, and the app stops before it creates.
-    catalog.rows[row.key.id] = row;
+    _value(await runtime.delete(row.key));
     await runtime.close();
+    cleanups.failPending = true;
     runtime = open();
     addTearDown(runtime.close);
-    _value(await runtime.initialize());
+    final _ = await runtime.initialize();
     expect(catalog.rows, contains(row.key.id));
-    expect(cleanups.owed, isEmpty);
-    _value(await runtime.receive(row.key));
   });
 
   test('an outstanding cleanup that fails never fails an import of the same '
