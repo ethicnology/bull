@@ -15,6 +15,7 @@ import 'package:bull_recoverbull/migration.dart';
 import 'package:swaps/migration.dart';
 import 'package:legacy_storage/coordination.dart';
 import 'package:secrets/migration.dart' show SecretsImport;
+import 'package:secrets/custody.dart' show SeedReferences;
 import 'package:secrets/secrets.dart';
 import 'package:secrets/storage.dart';
 import 'package:signers/storage.dart';
@@ -399,6 +400,8 @@ class Bull {
       if (!pinProtected) await locator<ForegroundWalletStartup>().start();
       // Custody inventory is already installed, independently of this profile.
       await _setupArkRegtestProfile();
+      // Seed deletions a stop interrupted finish now, each under its lease.
+      await locator<SeedReferences>().finishPendingDeletions();
       Bloc.observer = AppBlocObserver();
 
       // Flush wizard pending values (if any) to SQLite now that the
