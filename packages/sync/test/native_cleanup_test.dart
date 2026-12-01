@@ -366,6 +366,14 @@ void main() {
     expect(cleanups.owed, [(key: row.key, generation: removed)]);
     _value(await runtime.receive(row.key));
   });
+
+  test('an import is refused before registration while the cleanup records '
+      'cannot be read', () async {
+    final runtime = open();
+    addTearDown(runtime.close);
+    cleanups.failPending = true;
+    expect(await runtime.prepareCreate(row.key), isA<Err<void, SyncFailure>>());
+  });
 }
 
 T present<T extends Object>(T? value) {
