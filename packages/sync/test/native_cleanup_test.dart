@@ -251,6 +251,49 @@ void main() {
       WalletLifecycle.deleted,
     );
   });
+
+  test('a stop after a replacement tombstone keeps the registered row and '
+      'creates a new incarnation', () async {
+    var runtime = open();
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    final removed = present(_value(await runtime.generation(row.key)));
+    // The registration's replacement tombstoned the owed generation, then
+    // the app stopped before the new incarnation was created.
+    cleanups.owed.add((key: row.key, generation: removed));
+    _value(await runtime.delete(row.key));
+    await runtime.close();
+    runtime = open();
+    addTearDown(runtime.close);
+    _value(await runtime.initialize());
+    expect(catalog.rows, contains(row.key.id));
+    expect(cleanups.owed, isEmpty);
+    expect(
+      present(_value(await runtime.generation(row.key))),
+      greaterThan(removed),
+    );
+    _value(await runtime.receive(row.key));
+  });
+
+  test('a stop after the replacement is created but before its cleanup is '
+      'acknowledged keeps the new incarnation', () async {
+    var runtime = open();
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    final removed = present(_value(await runtime.generation(row.key)));
+    _value(await runtime.delete(row.key));
+    _value(await runtime.create(row.key));
+    final created = present(_value(await runtime.generation(row.key)));
+    await runtime.close();
+    cleanups.owed.add((key: row.key, generation: removed));
+    runtime = open();
+    addTearDown(runtime.close);
+    _value(await runtime.initialize());
+    expect(catalog.rows, contains(row.key.id));
+    expect(cleanups.owed, isEmpty);
+    expect(_value(await runtime.generation(row.key)), created);
+    _value(await runtime.receive(row.key));
+  });
 }
 
 T present<T extends Object>(T? value) {
