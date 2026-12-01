@@ -217,6 +217,7 @@ final class SecretsInventory implements WalletInventory {
   );
   var _session = 0;
   Future<void>? _pendingDrain;
+  final _backgroundVetoChanges = StreamController<void>.broadcast();
 
   /// The views opened by the authentications of the live session. Empty while
   /// locked. [_epoch] changes at every lock, so an [OpenedViews] kept across a
@@ -569,18 +570,20 @@ final class SecretsInventory implements WalletInventory {
   Future<Result<void, SecretFailure>> setCredential(
     String candidate, {
     String? currentPin,
-  }) => _inSession(
-    (session, view) async => _granted(
-      session,
-      await _access.setCredential(
-        candidate,
-        view,
-        opened: _openedCredentials,
-        openedViews: {for (final opened in _openedViews) opened.id.value},
-        currentPin: currentPin,
+  }) => _changingCredential(
+    () => _inSession(
+      (session, view) async => _granted(
+        session,
+        await _access.setCredential(
+          candidate,
+          view,
+          opened: _openedCredentials,
+          openedViews: {for (final opened in _openedViews) opened.id.value},
+          currentPin: currentPin,
+        ),
       ),
+      preserveCommittedCommand: true,
     ),
-    preserveCommittedCommand: true,
   );
 
   /// Remove access protection from an authenticated foreground session, which
@@ -589,12 +592,14 @@ final class SecretsInventory implements WalletInventory {
   /// or none.
   @useResult
   Future<Result<void, SecretFailure>> removeCredential({String? currentPin}) =>
-      _inSession(
-        (session, view) async => _refreshed(
-          session,
-          await _access.removeCredential(view, currentPin: currentPin),
+      _changingCredential(
+        () => _inSession(
+          (session, view) async => _refreshed(
+            session,
+            await _access.removeCredential(view, currentPin: currentPin),
+          ),
+          preserveCommittedCommand: true,
         ),
-        preserveCommittedCommand: true,
       );
 
   /// Records [result]'s credentials as opened by this session and refreshes
@@ -628,6 +633,27 @@ final class SecretsInventory implements WalletInventory {
       _openedViews = List.unmodifiable(value);
     }
     return result;
+  }
+
+  /// Fires after a credential may have been created or removed, in a build
+  /// with multiple views: the locked background veto
+  /// ([BackgroundWalletDescriptors.backgroundVetoed]) may have changed, so an
+  /// owner of alarms armed while it did not hold withdraws them now instead of
+  /// at the next background run. A build without multiple views never fires.
+  Stream<void> get backgroundVetoChanges => _backgroundVetoChanges.stream;
+
+  /// Runs a credential command and signals the veto afterwards, whatever its
+  /// result: a command reported failed may still have committed.
+  Future<Result<void, SecretFailure>> _changingCredential(
+    Future<Result<void, SecretFailure>> Function() command,
+  ) async {
+    try {
+      return await command();
+    } finally {
+      if (multiViewSupported && !_backgroundVetoChanges.isClosed) {
+        _backgroundVetoChanges.add(null);
+      }
+    }
   }
 
   /// Permit background sync to read the active view's descriptors while locked.
@@ -979,6 +1005,7 @@ final class SecretsInventory implements WalletInventory {
 
   Future<void> close() async {
     await lock();
+    await _backgroundVetoChanges.close();
     await walletCatalogue._close();
     await _store.close();
   }
