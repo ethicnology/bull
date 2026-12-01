@@ -103,4 +103,18 @@ void main() {
     );
     expect(await fixture.members(), {('all', 'secret:bbbbbbbb')});
   });
+
+  test('a lookup finds the stored words, as before', () async {
+    final seed = ok(
+      await secrets.import(words: _words, language: Language.english),
+    ).id;
+    final found = ok(
+      await secrets.find(words: _words, language: Language.english),
+    );
+    expect(found?.id, seed);
+    expect(
+      ok(await secrets.contains(words: _words, language: Language.english)),
+      isTrue,
+    );
+  });
 }
