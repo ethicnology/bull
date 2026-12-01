@@ -1,0 +1,337 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:primitives/primitives.dart';
+import 'package:secrets/secrets.dart';
+import 'package:secrets/storage.dart';
+
+import 'support/view_fixture.dart';
+
+/// Administration reads as the same outcome whether or not a view the session
+/// did not open holds what it touches: the session can never tell.
+void main() => multiViewSuite(_suite);
+
+final class _Verified implements InventoryBackupVerification {
+  @override
+  Future<Result<BackupProof, SecretFailure>> verify(
+    Fingerprint secret, {
+    ({String walletId, bool regtest})? replacingWallet,
+  }) async => const Ok(BackupProof.verified);
+}
+
+const _words = [
+  'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'abandon', //
+  'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'about',
+];
+
+/// What Hidden, a view the session never opens, holds of what the session is
+/// about to touch.
+enum _Holder {
+  /// Nothing: Hidden is empty.
+  none,
+
+  /// Hidden imported [_words] and registered the wallets the session is about
+  /// to register, and one more wallet of the same seed.
+  registered,
+
+  /// Mine was made from Hidden, so both hold the seed of [_words] and the
+  /// watch-only wallet.
+  shared,
+}
+
+/// One installation: views All and Hidden behind PIN 1111, which the session
+/// never opens, and Mine and Other behind PIN 2222, which it does.
+final class _Installation {
+  final ViewFixture fixture;
+  final SecretsInventory inventory;
+  final Secrets secrets;
+  final OpenedViews opened;
+  final ViewId mine;
+  final ViewId other;
+
+  _Installation._(
+    this.fixture,
+    this.inventory,
+    this.secrets,
+    this.opened,
+    this.mine,
+    this.other,
+  );
+
+  static Future<_Installation> create(_Holder holder) async {
+    final fixture = await ViewFixture.create();
+    final authority = SessionAuthority();
+    final inventory = ok(
+      await SecretsInventory.open(
+        file: fixture.file,
+        admission: fixture.admission,
+        authority: authority,
+        backupVerification: _Verified(),
+      ),
+    );
+    final secrets = Secrets(
+      scratchDirectory: () async => fixture.directory.path,
+      authority: authority,
+    );
+    ok(await inventory.setCredential('1111'));
+    final hidden = ok(
+      await present(inventory.openedViews).administration
+          .create(name: 'Hidden'),
+    );
+    final ViewSummary mine;
+    if (holder == _Holder.none) {
+      mine = ok(
+        await present(inventory.openedViews).administration
+            .create(name: 'Mine', protection: const ViewProtection.own('2222')),
+      );
+    } else {
+      ok(await present(inventory.openedViews).activate(hidden.id));
+      final seed = ok(
+        await secrets.import(words: _words, language: Language.english),
+      ).id;
+      for (final wallet in [
+        _local(seed),
+        if (holder == _Holder.registered) _extra(seed),
+        _watch,
+      ]) {
+        ok(await inventory.registerWallet(wallet));
+      }
+      final shared = holder == _Holder.shared;
+      mine = ok(
+        await present(inventory.openedViews).administration.create(
+          name: 'Mine',
+          secrets: shared ? {seed} : const {},
+          publicWallets: shared ? {_watch.id} : const {},
+          protection: const ViewProtection.own('2222'),
+        ),
+      );
+    }
+    ok(await present(inventory.openedViews).activate(mine.id));
+    final other = ok(
+      await present(inventory.openedViews).administration.create(name: 'Other'),
+    );
+    await inventory.lock();
+    final opened = present(ok(await inventory.authenticate('2222')).views);
+    expect(opened.views.map((view) => view.name), ['Mine', 'Other']);
+    ok(await opened.activate(mine.id));
+    return _Installation._(
+      fixture,
+      inventory,
+      secrets,
+      opened,
+      mine.id,
+      other.id,
+    );
+  }
+
+  ViewAdministration get administration => opened.administration;
+
+  /// The session supplies [_words]. Set-up only: whether the import itself
+  /// reads the same is the first test's subject, so this one does not depend
+  /// on it.
+  Future<Fingerprint> takeSeed() async {
+    switch (await secrets.import(words: _words, language: Language.english)) {
+      case Ok(:final value):
+        return value.id;
+      case Err(failure: SecretAlreadyExistsFailure()):
+        return present(
+          ok(await secrets.find(words: _words, language: Language.english)),
+        ).id;
+      case Err(:final failure):
+        fail('import failed: $failure');
+    }
+  }
+
+  /// Mine lists the local and the watch-only wallet, registered here unless
+  /// Mine already shares them. Set-up only, like [takeSeed].
+  Future<Fingerprint> holdWallets() async {
+    final seed = await takeSeed();
+    final listed = await wallets();
+    for (final wallet in [_local(seed), _watch]) {
+      if (!listed.contains(wallet.id)) {
+        ok(await inventory.registerWallet(wallet));
+      }
+    }
+    return seed;
+  }
+
+  Future<List<String>> wallets() async =>
+      ok(await inventory.listWallets()).map((wallet) => wallet.id).toList();
+
+  /// What the owner of Hidden finds when they come back.
+  Future<List<String>> hiddenWallets() async {
+    await inventory.lock();
+    final views = present(ok(await inventory.authenticate('1111')).views);
+    final hidden = views.views.singleWhere((view) => view.name == 'Hidden');
+    ok(await views.activate(hidden.id));
+    return wallets();
+  }
+
+  Future<void> close() async {
+    await inventory.close();
+    await fixture.close();
+  }
+}
+
+RegisteredWallet _local(Fingerprint seed) =>
+    viewWallet('mine', signer: 'local', fingerprint: seed.hex);
+
+RegisteredWallet _extra(Fingerprint seed) => viewWallet(
+  'extra',
+  signer: 'local',
+  fingerprint: seed.hex,
+  network: 'bitcoinMainnet',
+);
+
+final _watch = viewWallet('watch');
+
+String _outcome(Result<Object?, SecretFailure> result) => switch (result) {
+  Ok() => 'ok',
+  Err(:final failure) => failure.runtimeType.toString(),
+};
+
+void _suite() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  /// Runs [steps] once in an installation where Hidden holds nothing and once
+  /// where it holds as [holder] says, and expects the two transcripts to be
+  /// equal.
+  Future<List<Object?>> uniform(
+    _Holder holder,
+    Future<List<Object?>> Function(_Installation installation) steps,
+  ) async {
+    final transcripts = <_Holder, List<Object?>>{};
+    for (final held in [_Holder.none, holder]) {
+      final installation = await _Installation.create(held);
+      try {
+        transcripts[held] = await steps(installation);
+      } finally {
+        await installation.close();
+      }
+    }
+    expect(transcripts[holder], transcripts[_Holder.none]);
+    return transcripts[_Holder.none] ?? const [];
+  }
+
+  test('importing words and wallets another view holds reads as a fresh '
+      'import', () async {
+    final transcript = await uniform(_Holder.registered, (installation) async {
+      final imported = await installation.secrets.import(
+        words: _words,
+        language: Language.english,
+      );
+      final seed = await installation.takeSeed();
+      return [
+        _outcome(imported),
+        _outcome(await installation.inventory.registerWallet(_local(seed))),
+        _outcome(await installation.inventory.registerWallet(_watch)),
+        await installation.wallets(),
+        _outcome(await installation.secrets.fetch(seed)),
+      ];
+    });
+    expect(transcript, [
+      'ok',
+      'ok',
+      'ok',
+      [
+        viewWallet('mine', signer: 'local', fingerprint: '73c5da0a').id,
+        _watch.id,
+      ],
+      'ok',
+    ]);
+  });
+
+  test('removing a seed wallet or a watch-only wallet reads the same, and '
+      'the view that did not take part keeps them', () async {
+    final transcript = await uniform(_Holder.shared, (installation) async {
+      final seed = await installation.holdWallets();
+      return [
+        _outcome(await installation.inventory.removeWallet(_local(seed).id)),
+        _outcome(await installation.inventory.removeWallet(_watch.id)),
+        await installation.wallets(),
+        _outcome(await installation.inventory.registerWallet(_local(seed))),
+        await installation.wallets(),
+      ];
+    });
+    expect(transcript, [
+      'ok',
+      'ok',
+      <String>[],
+      'ok',
+      [viewWallet('mine', signer: 'local', fingerprint: '73c5da0a').id],
+    ]);
+  });
+
+  test(
+    'the owner of the other view still finds every wallet it held',
+    () async {
+      final installation = await _Installation.create(_Holder.shared);
+      addTearDown(installation.close);
+      final seed = await installation.holdWallets();
+      ok(await installation.inventory.removeWallet(_local(seed).id));
+      ok(await installation.inventory.removeWallet(_watch.id));
+      expect(
+        await installation.hiddenWallets(),
+        unorderedEquals([_local(seed).id, _watch.id]),
+      );
+    },
+  );
+
+  test(
+    'a seed passed on carries what the view in use no longer lists',
+    () async {
+      final transcript = await uniform(_Holder.shared, (installation) async {
+        final seed = await installation.holdWallets();
+        ok(await installation.inventory.removeWallet(_local(seed).id));
+        final administration = installation.administration;
+        ok(await administration.attach(seed, to: installation.other));
+        final made = ok(
+          await administration.create(name: 'Copy', secrets: {seed}),
+        );
+        ok(await installation.opened.activate(installation.other));
+        final inOther = await installation.wallets();
+        ok(await installation.opened.activate(made.id));
+        return [inOther, await installation.wallets()];
+      });
+      expect(transcript, [<String>[], <String>[]]);
+    },
+  );
+
+  test('detaching a seed and deleting a view decide on the opened views '
+      'only', () async {
+    final transcript = await uniform(_Holder.shared, (installation) async {
+      final seed = await installation.holdWallets();
+      final administration = installation.administration;
+      final lone = _outcome(await administration.detach(seed));
+      final attached = _outcome(
+        await administration.attach(seed, to: installation.other),
+      );
+      final moved = _outcome(await administration.detach(seed));
+      final afterDetach = await installation.wallets();
+      ok(await installation.opened.activate(installation.other));
+      final listedInOther = await installation.wallets();
+      ok(await installation.opened.activate(installation.mine));
+      final deleted = _outcome(
+        await installation.opened.administration.delete(installation.other),
+      );
+      return [lone, attached, moved, afterDetach, listedInOther, deleted];
+    });
+    expect(transcript, [
+      'ViewHoldsSecretsFailure',
+      'ok',
+      'ok',
+      [_watch.id],
+      [viewWallet('mine', signer: 'local', fingerprint: '73c5da0a').id],
+      'ViewHoldsSecretsFailure',
+    ]);
+  });
+
+  test('a fingerprint the session never proved is no right to a seed, held '
+      'or not', () async {
+    final transcript = await uniform(_Holder.registered, (installation) async {
+      // Only the public fingerprint of [_words], never the words themselves.
+      final named = present(Fingerprint.tryParse('73c5da0a'));
+      final claim = await installation.inventory.registerWallet(_local(named));
+      return [_outcome(claim), await installation.wallets()];
+    });
+    expect(transcript, ['SecretNotFoundFailure', <String>[]]);
+  });
+}
