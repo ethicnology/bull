@@ -78,6 +78,9 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   final Future<String> Function() _documentsDirectory;
   final _changes = StreamController<WalletRevisionState>.broadcast();
   final _unavailable = <WalletKey, SyncFailure>{};
+
+  /// Wallets prepared for an import whose creation has not run yet.
+  final _importing = <WalletKey>{};
   Future<_NativeServices>? _opening;
   _NativeServices? _openedServices;
   Future<void>? _initialization;
@@ -798,6 +801,9 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   /// cleanup are harmless: the writer deletes a generation once and refuses
   /// any other, so no run ever reaches a later incarnation.
   Future<void> _cleanUp(NativeCleanup cleanup) async {
+    // An import of this wallet in flight owns the cleanup: its creation
+    // replaces the owed incarnation and acknowledges it afterwards.
+    if (_importing.contains(cleanup.key)) return;
     final services = await _services;
     var generation = cleanup.generation;
     if (generation == unresolvedNativeGeneration) {
@@ -825,6 +831,9 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
       case Ok():
       case Err(failure: SyncNotFoundFailure()):
         _unavailable.remove(cleanup.key);
+        // An import prepared meanwhile may have read the incarnation before
+        // this tombstone: the record stays owed, so startup keeps its row.
+        if (_importing.contains(cleanup.key)) return;
         if (_cleanups case final cleanups?) {
           _value(await cleanups.done(cleanup));
         }
@@ -927,6 +936,8 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     // A removal's cleanup still owed for this wallet runs first: the import
     // starts a new incarnation instead of adopting the removed one.
     await _replayCleanups(only: key);
+    // From here a cleanup of this wallet stays owed until it is created.
+    _importing.add(key);
     final services = await _services;
     final state = await _state(services, key);
     if (state != null && state.lifecycle == WalletLifecycle.deleted) {
@@ -940,6 +951,14 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   }
 
   Future<void> _create(WalletKey key) async {
+    try {
+      await _createReplacing(key);
+    } finally {
+      _importing.remove(key);
+    }
+  }
+
+  Future<void> _createReplacing(WalletKey key) async {
     final services = await _services;
     var state = await _state(services, key);
     // A registration never adopts an incarnation a removal owes a cleanup:
