@@ -715,19 +715,19 @@ final class SecretsInventory implements WalletInventory {
   ) async {
     final token = _authority.current;
     final secret = Fingerprint.tryParse(wallet.secretFingerprint ?? '');
-    // The words of a seed the session generated, imported or found, or of one
-    // its view holds: never inferred from a public fingerprint.
-    final proven =
-        secret == null ||
-        (token != null && await _authority.mayUse(token, secret));
     return _wallets.register(
       wallet,
       view: view,
       guard: _guard,
-      secretProven: proven,
+      // Both read inside the registration transaction. The words of a seed
+      // the session generated, imported or found, or of one its view holds:
+      // never inferred from a public fingerprint.
+      secretProven: () async =>
+          secret == null ||
+          (token != null && await _authority.mayUse(token, secret)),
       // With several views, evidence is per view: words retyped in this
       // session are a proof the view in use produced itself.
-      backedUp: multiViewSupported && token != null
+      backedUp: () async => multiViewSupported && token != null
           ? await _authority.backedUpIn(token)
           : const {},
       prepareProperties: prepareProperties,
