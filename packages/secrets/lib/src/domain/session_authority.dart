@@ -115,12 +115,24 @@ final class SessionAuthority {
     return {...members, ...made};
   }
 
+  /// [id]'s current revision, for a caller to read before it validates what
+  /// a proof rests on.
+  @internal
+  Future<int> revisionOf(Fingerprint id) => _revisionOf(id.hex);
+
   /// Records a seed the session just generated, imported or proved the words
   /// of, so it stays usable until the view registers it.
+  ///
+  /// With [revision], read before the proof was validated, the proof keeps
+  /// that revision: a view leaving the seed meanwhile voids it.
   @internal
-  Future<void> noteMade(SessionToken token, Fingerprint id) async {
-    final revision = await _revisionOf(id.hex);
-    if (isCurrent(token)) _madeInSession[id.hex] = revision;
+  Future<void> noteMade(
+    SessionToken token,
+    Fingerprint id, {
+    int? revision,
+  }) async {
+    final made = revision ?? await _revisionOf(id.hex);
+    if (isCurrent(token)) _madeInSession[id.hex] = made;
   }
 
   /// Records retyped words of [id]. They prove a backup when they alone

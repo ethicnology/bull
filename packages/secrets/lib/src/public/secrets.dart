@@ -208,16 +208,21 @@ final class Secrets {
     // With several views a lookup finds only what the view in use may use:
     // words another view keeps, retained or pending deletion, read as absent
     // as they would without that view. Importing the words is how a view
-    // takes them.
+    // takes them. The proof keeps the revision read before those checks, so
+    // a view leaving the seed meanwhile voids it.
+    int? revision;
     if (multiViewSupported) {
-      if (found case Ok(value: final info?)
-          when await _authority.isPendingDeletion(info.id) ||
-              !await _authority.mayUse(scope.token, info.id)) {
-        return const Ok(null);
+      if (found case Ok(value: final info?)) {
+        revision = await _authority.revisionOf(info.id);
+        if (await _authority.isPendingDeletion(info.id) ||
+            !await _authority.mayUse(scope.token, info.id)) {
+          return const Ok(null);
+        }
       }
     }
     return found.asyncMap(
-      (info) async => info == null ? null : await _made(info, scope),
+      (info) async =>
+          info == null ? null : await _made(info, scope, revision: revision),
     );
   });
 
@@ -407,8 +412,12 @@ final class Secrets {
 
   /// A handle for a seed the session just made or proved the words of: the
   /// proof is recorded under the seed's current revision first.
-  Future<Secret> _made(SecretInfo info, SessionScope scope) async {
-    await _authority.noteMade(scope.token, info.id);
+  Future<Secret> _made(
+    SecretInfo info,
+    SessionScope scope, {
+    int? revision,
+  }) async {
+    await _authority.noteMade(scope.token, info.id, revision: revision);
     return _handle(info, scope);
   }
 
