@@ -137,18 +137,14 @@ class SeedReferences {
         case Err():
           return const Err(ParentCustodyDeletionFailure());
       }
-      if (lease.markDeleting() case Err(:final failure)) return Err(failure);
-      // Under this lease the run may reclaim a claim a stopped one left.
-      switch (await view.finishDeletion(parent, reclaim: true)) {
-        case Ok(value: SeedDeletionClaim.claimed):
-          break;
-        case Ok():
-          return const Ok(null);
-        case Err():
-          return const Err(ParentCustodyDeletionFailure());
-      }
-      if (lease.markDeleted() case Err()) {
-        return const Err(ParentCustodyDeletionFailure());
+      // The decision is final: the words go under this lease, now or at a
+      // later replay, and the outcome reads as leaving does. A failure from
+      // here on is the replay's to finish, never this caller's to see.
+      if (lease.markDeleting() case Err()) return const Ok(null);
+      if (await view.finishDeletion(parent, reclaim: true) case Ok(
+        value: SeedDeletionClaim.claimed,
+      )) {
+        final _ = lease.markDeleted();
       }
       return const Ok(null);
     }
