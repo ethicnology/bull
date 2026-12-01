@@ -26,11 +26,14 @@ Future<Result<SecretsInventory, Failure>> openWalletInventory(
   // RecoverBull opens first: the inventory takes its backup verifier at open,
   // so the verifier exists before the capability does and nothing can bind or
   // replace it afterwards. That one instance is registered as the foreground's
-  // only proof of a backup, for protection and for deletion alike.
+  // only proof of a backup, for protection and for deletion alike. Wallet
+  // properties are kept per view in use.
+  final scope = WalletPropertyScope.of(authority);
   final backups = await RecoverBullWalletBackups.open(
     cutover: recoverBull,
     admission: admission,
     legacy: legacy,
+    scope: scope,
   );
   if (backups case Err(:final failure)) return Err(failure);
   final mainBackups =
@@ -40,6 +43,7 @@ Future<Result<SecretsInventory, Failure>> openWalletInventory(
     cutover: regtestRecoverBull,
     admission: admission,
     legacy: legacy,
+    scope: scope,
   );
   if (regtest case Err(:final failure)) return Err(failure);
   final regtestBackups =
@@ -74,6 +78,7 @@ Future<Result<SecretsInventory, Failure>> openWalletInventory(
     file: signersFile,
     admission: admission,
     keys: signerKeys,
+    scope: scope,
   );
   if (signers case Err(:final failure)) return Err(failure);
   final signerDevices =
