@@ -96,6 +96,7 @@ class MatrixWorkspace(unittest.TestCase):
                 "secrets",
                 "sync",
                 "views",
+                "access",
                 "bull_ark",
                 "background_tasks",
                 "labels",
