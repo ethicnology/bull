@@ -259,4 +259,19 @@ void _suite() {
     ok(await seed.verify.passphrase('pass'));
     ok(await first.inventory.registerWallet(_wallet(seed.id)));
   });
+
+  test('a proof another connection holds from before a deletion no longer '
+      'registers the seed', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    second.authority.grant('b');
+    // B's session proved the words before the deletion.
+    await second.takeWords();
+    ok(await first.inventory.removeWallet(_wallet(seed).id));
+    ok(await first.references.deleteUnreferenced(first.secrets, seed));
+    expect(
+      (await second.inventory.registerWallet(_wallet(seed)) as Err).failure,
+      isA<SecretNotFoundFailure>(),
+    );
+  });
 }
