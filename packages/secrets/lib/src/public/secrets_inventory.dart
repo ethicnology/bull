@@ -225,9 +225,7 @@ final class SecretsInventory implements WalletInventory {
       ),
       _derivations = DerivationRepository(_store.database) {
     _authority.bindMemberships(_seedsOf);
-    _authority.bindRevocations(
-      (secret) => seedRevokedAt(_store.database, secret),
-    );
+    _authority.bindRevisions((secret) => seedRevision(_store.database, secret));
     _authority.bindPendingDeletions(
       (secret) async =>
           await pendingSeedDeletion(_store.database, secret) !=

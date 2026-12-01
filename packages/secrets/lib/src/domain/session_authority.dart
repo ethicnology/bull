@@ -33,15 +33,14 @@ final class SessionAuthority {
   SessionToken? _current;
   var _generation = 0;
   Future<Set<String>?> Function(SessionToken)? _memberships;
-  Future<int?> Function(String secret)? _revocations;
+  Future<int> Function(String secret)? _revisions;
   Future<bool> Function(String secret)? _pendingDeletions;
 
-  /// When the session made, proved or retyped each seed, in microseconds: a
-  /// proof counts only while it is newer than the seed's last revocation.
+  /// The seed revision each proof of the session was made under: a proof
+  /// counts only while that revision is the seed's current one.
   final _madeInSession = <String, int>{};
   final _backedUpInSession = <String, int>{};
   final _wordsOnlyInSession = <String, int>{};
-  var _lastStamp = 0;
   final _changes = StreamController<SessionToken?>.broadcast(sync: true);
 
   @internal
@@ -63,13 +62,16 @@ final class SessionAuthority {
     _memberships = read;
   }
 
-  /// Gives the authority the durable revocation time of a seed, written when
-  /// a view leaves it or its words are pending deletion, by any connection:
-  /// a proof this session holds from before it no longer counts.
+  /// Gives the authority a seed's durable revision, incremented whenever a
+  /// view leaves the seed or its words are deleted, by any connection: a
+  /// proof made under an earlier revision no longer counts.
   @internal
-  void bindRevocations(Future<int?> Function(String secret) read) {
-    _revocations = read;
+  void bindRevisions(Future<int> Function(String secret) read) {
+    _revisions = read;
   }
+
+  Future<int> _revisionOf(String secret) async =>
+      await _revisions?.call(secret) ?? 0;
 
   /// Gives the authority the way to ask whether a seed's words are pending
   /// deletion, by any connection: such words read as absent everywhere.
@@ -83,24 +85,11 @@ final class SessionAuthority {
   Future<bool> isPendingDeletion(Fingerprint id) async =>
       await _pendingDeletions?.call(id.hex) ?? false;
 
-  /// A stamp strictly later than every earlier one in this isolate, in the
-  /// clock revocations are written in.
-  @internal
-  static int stamp() => DateTime.now().microsecondsSinceEpoch;
-
-  int _nextStamp() {
-    final now = stamp();
-    _lastStamp = now > _lastStamp ? now : _lastStamp + 1;
-    return _lastStamp;
-  }
-
-  /// The entries of [proofs] made after their seed's last revocation.
+  /// The entries of [proofs] made under their seed's current revision.
   Future<Set<String>> _unrevoked(Map<String, int> proofs) async {
-    final read = _revocations;
     final current = <String>{};
-    for (final MapEntry(key: secret, value: madeAt) in proofs.entries) {
-      final revokedAt = read == null ? null : await read(secret);
-      if (revokedAt == null || madeAt > revokedAt) current.add(secret);
+    for (final MapEntry(key: secret, value: revision) in proofs.entries) {
+      if (revision == await _revisionOf(secret)) current.add(secret);
     }
     return current;
   }
@@ -129,24 +118,26 @@ final class SessionAuthority {
   /// Records a seed the session just generated, imported or proved the words
   /// of, so it stays usable until the view registers it.
   @internal
-  void noteMade(SessionToken token, Fingerprint id) {
-    if (isCurrent(token)) _madeInSession[id.hex] = _nextStamp();
+  Future<void> noteMade(SessionToken token, Fingerprint id) async {
+    final revision = await _revisionOf(id.hex);
+    if (isCurrent(token)) _madeInSession[id.hex] = revision;
   }
 
   /// Records retyped words of [id]. They prove a backup when they alone
   /// derive the seed ([complete]); with a passphrase, only once
   /// [notePassphraseProved] follows in the same session.
   @internal
-  void noteWordsProved(
+  Future<void> noteWordsProved(
     SessionToken token,
     Fingerprint id, {
     required bool complete,
-  }) {
+  }) async {
+    final revision = await _revisionOf(id.hex);
     if (!isCurrent(token)) return;
     if (complete) {
-      _backedUpInSession[id.hex] = _nextStamp();
+      _backedUpInSession[id.hex] = revision;
     } else {
-      _wordsOnlyInSession[id.hex] = _nextStamp();
+      _wordsOnlyInSession[id.hex] = revision;
     }
   }
 
@@ -242,7 +233,7 @@ final class SessionScope {
 
   /// Records words of [id] the user retyped in this session.
   @internal
-  void noteWordsProved(Fingerprint id, {required bool complete}) =>
+  Future<void> noteWordsProved(Fingerprint id, {required bool complete}) =>
       _authority.noteWordsProved(token, id, complete: complete);
 
   /// Records the passphrase of [id] the user retyped in this session.

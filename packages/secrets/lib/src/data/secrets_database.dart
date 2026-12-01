@@ -59,16 +59,17 @@ class PendingSeedDeletions extends Table {
   Set<Column> get primaryKey => {fingerprint};
 }
 
-/// When a view last left a seed or its words became pending deletion, by any
-/// connection. Proofs a session holds of the seed (words it generated,
-/// imported or retyped) count only if they are newer: no connection can
-/// register the seed again on a proof from before.
+/// A seed's revision, incremented in the transaction where a view leaves it,
+/// its words become pending deletion or they are being deleted, by any
+/// connection. A proof a session holds of the seed (words it generated,
+/// imported or retyped) records the revision it was made under and counts
+/// only while it is still the current one: no clock decides it.
 class SeedRevocations extends Table {
   @internal
   SeedRevocations();
 
   TextColumn get fingerprint => text()();
-  IntColumn get revokedAt => integer()();
+  IntColumn get revision => integer()();
 
   @override
   Set<Column> get primaryKey => {fingerprint};

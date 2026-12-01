@@ -360,12 +360,12 @@ final class Secret extends SecretEntry {
           }
           return (match: match, passphrase: m.passphrase.isNotEmpty);
         })
-        .then((verdict) {
+        .then<Result<bool, SecretFailure>>((verdict) async {
           switch (verdict) {
             case Ok(value: (match: true, :final passphrase)):
               // Retyped words prove a backup only of a seed they alone
               // derive; with a passphrase, [verifyPassphrase] completes it.
-              _repository._scope.noteWordsProved(
+              await _repository._scope.noteWordsProved(
                 info.id,
                 complete: !passphrase,
               );
