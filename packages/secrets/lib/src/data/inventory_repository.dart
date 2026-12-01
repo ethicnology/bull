@@ -13,7 +13,8 @@ import 'backup_guard.dart';
 import 'boundary.dart';
 import 'secrets_database.dart';
 import 'secrets_database.drift.dart';
-import 'view_administration_repository.dart' show seedDeletionPending;
+import 'view_administration_repository.dart'
+    show SeedDeletionState, pendingSeedDeletion;
 import 'view_format.dart' show multiViewSupported;
 import 'wallet_registration_mapper.dart';
 
@@ -549,11 +550,21 @@ final class InventoryRepository {
           refused = secretNotInViewFailure;
           return false;
         }
-        // Words pending deletion are gone for every view: a registration
-        // reads as one for a seed that is not stored.
-        if (secret != null && await seedDeletionPending(_database, secret)) {
-          refused = secretNotInViewFailure;
-          return false;
+        // Words being deleted are gone for every view: a registration reads
+        // as one for a seed that is not stored. A deletion decided but not
+        // yet running is superseded by words proved after the decision,
+        // which every registration of a seed new to the view rests on.
+        if (secret != null) {
+          switch (await pendingSeedDeletion(_database, secret)) {
+            case SeedDeletionState.claimed:
+              refused = secretNotInViewFailure;
+              return false;
+            case SeedDeletionState.unclaimed:
+              await (_database.delete(
+                _database.pendingSeedDeletions,
+              )..where((row) => row.fingerprint.equals(secret))).go();
+            case SeedDeletionState.none:
+          }
         }
         // A cleanup owed for this wallet's last incarnation: one being run now
         // must finish first; one not yet run is superseded, and this
