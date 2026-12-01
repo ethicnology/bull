@@ -374,6 +374,31 @@ void main() {
     cleanups.failPending = true;
     expect(await runtime.prepareCreate(row.key), isA<Err<void, SyncFailure>>());
   });
+
+  for (final atStart in [false, true]) {
+    test('an unresolved cleanup never rebuilds a listed wallet '
+        '${atStart ? 'at start' : 'at its registration'}', () async {
+      var runtime = open();
+      catalog.rows[row.key.id] = row;
+      _value(await runtime.create(row.key));
+      _value(await runtime.receive(row.key, advance: true));
+      _value(await runtime.receive(row.key, advance: true));
+      final generation = present(_value(await runtime.generation(row.key)));
+      final issued = present(_value(await runtime.issuedReceiveIndex(row.key)));
+      cleanups.owed.add((key: row.key, generation: unresolvedNativeGeneration));
+      if (atStart) {
+        await runtime.close();
+        runtime = open();
+        _value(await runtime.initialize());
+      } else {
+        _value(await runtime.create(row.key));
+      }
+      addTearDown(runtime.close);
+      expect(cleanups.owed, isEmpty);
+      expect(_value(await runtime.generation(row.key)), generation);
+      expect(_value(await runtime.issuedReceiveIndex(row.key)), issued);
+    });
+  }
 }
 
 T present<T extends Object>(T? value) {
