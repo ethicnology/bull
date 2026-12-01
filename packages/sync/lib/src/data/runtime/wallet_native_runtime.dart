@@ -790,9 +790,27 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
       if (!_value(await cleanups.claim(cleanup, reclaim: reclaim))) return;
     }
     final services = await _services;
+    var generation = cleanup.generation;
+    if (generation == unresolvedNativeGeneration) {
+      // The removal could not read the generation: resolve it now, and leave
+      // a wallet the catalog names again to its registration.
+      final state = await _state(services, cleanup.key);
+      final listed = switch (await _catalog.find(cleanup.key)) {
+        Ok() => true,
+        Err(failure: SyncNotFoundFailure()) => false,
+        Err(:final failure) => throw WalletSnapshotException(failure),
+      };
+      if (state == null || listed) {
+        if (_cleanups case final cleanups?) {
+          _value(await cleanups.done(cleanup));
+        }
+        return;
+      }
+      generation = state.stamp.generation;
+    }
     final result = await services.writer.delete(
       cleanup.key,
-      expectedGeneration: cleanup.generation,
+      expectedGeneration: generation,
     );
     switch (result) {
       case Ok():
