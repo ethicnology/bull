@@ -452,7 +452,9 @@ void main() {
         reason: 'round $round left a protected view with $unbacked',
       );
       await back(mainBackups, walletId, seed);
-      if (protected) _ok(await inventory.removeCredential());
+      if (protected) {
+        _ok(await inventory.removeCredential(currentPin: '1234'));
+      }
       await other.close();
     }
   });
