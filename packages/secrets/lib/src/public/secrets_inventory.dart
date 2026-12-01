@@ -93,22 +93,26 @@ final class ViewCustody {
   const ViewCustody._(this._inventory);
 
   /// Seeds held by locally signing wallets the view in use lists.
-  Future<Result<Set<Fingerprint>, Failure>> listed() async =>
-      switch (await _inventory._inSession(
-        (_, view) => _inventory._wallets.viewCustodyFingerprints(view),
-      )) {
-        Ok(:final value) => Ok(value),
-        Err() => const Err(SeedReferencesUnavailable()),
-      };
+  Future<Result<Set<Fingerprint>, Failure>> listed({
+    SessionToken? session,
+  }) async => switch (await _inventory._inSession(
+    (_, view) => _inventory._wallets.viewCustodyFingerprints(view),
+    expect: session,
+  )) {
+    Ok(:final value) => Ok(value),
+    Err() => const Err(SeedReferencesUnavailable()),
+  };
 
   /// Seeds the view in use holds, by membership.
-  Future<Result<Set<Fingerprint>, Failure>> held() async =>
-      switch (await _inventory._inSession(
-        (_, view) => _inventory._wallets.heldSecrets(view),
-      )) {
-        Ok(:final value) => Ok(value),
-        Err() => const Err(SeedReferencesUnavailable()),
-      };
+  Future<Result<Set<Fingerprint>, Failure>> held({
+    SessionToken? session,
+  }) async => switch (await _inventory._inSession(
+    (_, view) => _inventory._wallets.heldSecrets(view),
+    expect: session,
+  )) {
+    Ok(:final value) => Ok(value),
+    Err() => const Err(SeedReferencesUnavailable()),
+  };
 
   /// Takes [parent] out of the view in use and decides, in the same
   /// transaction, whether its words may go: not while another view, opened or
@@ -116,10 +120,13 @@ final class ViewCustody {
   /// it. Either way the view and this session lose the seed. When nothing
   /// holds it, it is recorded as pending deletion and [finishDeletion] must
   /// follow.
+  ///
+  /// With [session], every read and the decision run only in that session.
   Future<Result<SeedDeletion, SecretFailure>> decide(
     Fingerprint parent, {
     required bool referencedElsewhere,
-  }) => _inventory._inSession((_, view) async {
+    SessionToken? session,
+  }) => _inventory._inSession(expect: session, (_, view) async {
     final token = _inventory._authority.current;
     final decided = await boundary(
       () => decideSeedDeletion(
