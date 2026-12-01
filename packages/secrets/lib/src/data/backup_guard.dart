@@ -110,6 +110,9 @@ final class BackupGuard {
   /// not exist yet, so presence cannot decide anything for them: they always
   /// owe a proof.
   ///
+  /// [unprovable] secrets owe a proof that no evidence the caller may rely on
+  /// can give: they are reported missing without asking the verifier.
+  ///
   /// A secret that is definitely missing is reported even if another secret's
   /// state is unknown; with no definite miss, an unknown state refuses as
   /// [BackupStateUnavailableFailure] — with no verifier bound too, since that
@@ -119,6 +122,7 @@ final class BackupGuard {
     Iterable<Fingerprint> secrets, {
     ({String walletId, bool regtest})? replacingWallet,
     Set<Fingerprint> newSecrets = const {},
+    Set<Fingerprint> unprovable = const {},
   }) async {
     final pending = secrets.toSet();
     if (pending.isEmpty) return const Ok([]);
@@ -129,11 +133,21 @@ final class BackupGuard {
           ? const Err(BackupStateUnavailableFailure())
           : const Ok([]);
     }
+    final missing = <Fingerprint>[
+      for (final secret in pending)
+        if (members.owed.contains(secret) && unprovable.contains(secret))
+          secret,
+    ];
     final verifier = _verifier;
-    if (verifier == null) return const Err(BackupVerifierUnboundFailure());
-    final missing = <Fingerprint>[];
+    if (verifier == null) {
+      return missing.isEmpty
+          ? const Err(BackupVerifierUnboundFailure())
+          : Ok(List.unmodifiable(missing));
+    }
     for (final secret in pending) {
-      if (!members.owed.contains(secret)) continue;
+      if (!members.owed.contains(secret) || unprovable.contains(secret)) {
+        continue;
+      }
       switch (await verifier.verify(secret, replacingWallet: replacingWallet)) {
         case Ok(value: BackupProof.verified):
           break;
@@ -153,10 +167,12 @@ final class BackupGuard {
     Iterable<Fingerprint> secrets, {
     ({String walletId, bool regtest})? replacingWallet,
     Set<Fingerprint> newSecrets = const {},
+    Set<Fingerprint> unprovable = const {},
   }) async => switch (await missing(
     secrets,
     replacingWallet: replacingWallet,
     newSecrets: newSecrets,
+    unprovable: unprovable,
   )) {
     Err(:final failure) => failure,
     Ok(value: final missing) when missing.isNotEmpty => BackupRequiredFailure(

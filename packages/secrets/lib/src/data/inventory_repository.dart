@@ -527,7 +527,14 @@ final class InventoryRepository {
           // seed another locally signing wallet holds is already protected,
           // and a second wallet of it adds no seed.
           var heldElsewhere = false;
-          if (newSecret != null && known != null) {
+          if (multiViewSupported &&
+              secret != null &&
+              newSecret != null &&
+              known != null) {
+            // Only a wallet this view lists: a wallet of another view is not
+            // this view's protection, and must not decide what it owes.
+            heldElsewhere = await _listsLocal(view, secret, except: wallet.id);
+          } else if (newSecret != null && known != null) {
             switch (await custodyFingerprints()) {
               case Err(:final failure):
                 // Unreadable references are never an absence.
@@ -555,6 +562,12 @@ final class InventoryRepository {
                 // Unconditional: this seed owes a proof whether or not its
                 // words are stored, so presence cannot decide it.
                 newSecrets: {newSecret},
+                // With several views, the evidence of a seed is kept per
+                // wallet and per seed for the whole installation, so another
+                // view's would decide for this one. A seed this view lists no
+                // wallet of has none of its own: it is missing, as for a seed
+                // nobody holds.
+                unprovable: multiViewSupported ? {newSecret} : const {},
               );
             } else if (preparing != null) {
               refused = await guard.requirePreserved(
@@ -743,6 +756,23 @@ final class InventoryRepository {
                 'SELECT 1 FROM wallets w JOIN view_members m '
                 'ON m.view_id = ? AND $listedByMember WHERE w.id = ?',
                 variables: [Variable(view), Variable(id)],
+                readsFrom: {_database.wallets, _database.viewMembers},
+              )
+              .get())
+          .isNotEmpty;
+
+  Future<bool> _listsLocal(
+    String view,
+    String secret, {
+    required String except,
+  }) async =>
+      (await _database
+              .customSelect(
+                'SELECT 1 FROM wallets w JOIN view_members m '
+                'ON m.view_id = ? AND $listedByMember '
+                "WHERE w.signer = 'local' AND w.secret_fingerprint = ? "
+                'AND w.id != ?',
+                variables: [Variable(view), Variable(secret), Variable(except)],
                 readsFrom: {_database.wallets, _database.viewMembers},
               )
               .get())
