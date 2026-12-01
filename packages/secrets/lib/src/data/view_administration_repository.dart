@@ -554,6 +554,7 @@ Future<SeedDeletion> decideSeedDeletion(
     database.wallets,
   )..where((row) => row.secretFingerprint.equals(secret.hex))).get();
   await leaveSeed(database, view: view, secret: secret);
+  await revokeSeedProofs(database, secret);
   if (holders.isNotEmpty || wallets.isNotEmpty || referencedElsewhere) {
     return SeedDeletion.left;
   }
@@ -564,6 +565,25 @@ Future<SeedDeletion> decideSeedDeletion(
       );
   return SeedDeletion.pending;
 }, catalogueChanged: (_) => true);
+
+/// Voids every proof any connection's session holds of [secret] so far: a
+/// registration must rest on words supplied after this point.
+Future<void> revokeSeedProofs(SecretsDatabase database, Fingerprint secret) =>
+    database
+        .into(database.seedRevocations)
+        .insertOnConflictUpdate(
+          SeedRevocationsCompanion.insert(
+            fingerprint: secret.hex,
+            revokedAt: SessionAuthority.stamp(),
+          ),
+        );
+
+/// When [secret]'s proofs were last voided, null if never.
+Future<int?> seedRevokedAt(SecretsDatabase database, String secret) async =>
+    (await (database.select(
+          database.seedRevocations,
+        )..where((row) => row.fingerprint.equals(secret))).getSingleOrNull())
+        ?.revokedAt;
 
 /// Whether [secret]'s words are pending deletion; such a seed reads as
 /// absent to every view.
