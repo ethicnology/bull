@@ -63,6 +63,8 @@ class SeedReferences {
   /// the inventory's references, and a seed another view still holds leaves
   /// the view in use instead of being trashed: the outcome is the same, and
   /// no seed is deleted while a view holds it.
+  /// The deletion belongs to [session], or else to the session in use when
+  /// it is called: a lock or a switch of view before its decision refuses it.
   /// A failed final state write may follow a successful trash: failure does not
   /// prove that the secret is still present. Preserve the tombstone.
   Future<Result<void, ParentCustodyFailure>> deleteUnreferenced(
@@ -70,6 +72,21 @@ class SeedReferences {
     Fingerprint parent, {
     bool reconcileBeforeDelete = false,
     SessionToken? session,
+  }) {
+    final initiating = session ?? _view?.capture();
+    return _deleteUnreferenced(
+      secrets,
+      parent,
+      reconcileBeforeDelete: reconcileBeforeDelete,
+      session: initiating,
+    );
+  }
+
+  Future<Result<void, ParentCustodyFailure>> _deleteUnreferenced(
+    Secrets secrets,
+    Fingerprint parent, {
+    required bool reconcileBeforeDelete,
+    required SessionToken? session,
   }) => admission.runExclusive(parent, (lease) async {
     final ParentCustodyState state;
     switch (lease.readState()) {
