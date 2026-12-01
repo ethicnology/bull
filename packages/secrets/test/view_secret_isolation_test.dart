@@ -57,6 +57,43 @@ void _suite() {
     await fixture.close();
   });
 
+  test(
+    'a lookup proof made while the view leaves the seed does not count',
+    () async {
+      final own = SessionAuthority();
+      final mine = Secrets(
+        scratchDirectory: () async => fixture.directory.path,
+        authority: own,
+      );
+      final token = own.grant('all');
+      const words = [
+        'legal', 'winner', 'thank', 'year', 'wave', 'sausage', //
+        'worth', 'useful', 'legal', 'winner', 'thank', 'yellow',
+      ];
+      final id = ok(await mine.import(words: words, language: Language.english))
+          .id;
+      own.forgetMade(token, id);
+      var revision = 0;
+      var members = {id.hex};
+      var leaving = true;
+      own
+        ..bindRevisions((_) async => revision)
+        ..bindMemberships((_) async {
+          final held = {...members};
+          if (leaving) {
+            // The view leaves the seed right after the lookup read its
+            // membership, before the lookup records its proof.
+            leaving = false;
+            members = {};
+            revision++;
+          }
+          return held;
+        });
+      ok(await mine.find(words: words, language: Language.english));
+      expect(await own.visibleTo(token), isNot(contains(id.hex)));
+    },
+  );
+
   test('fetch, exists and list show a view its own secrets only', () async {
     expect(ok(await secrets.fetch(inB)).id, inB);
     expect(
