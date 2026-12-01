@@ -154,6 +154,28 @@ final class ViewFixture {
     },
   );
 
+  /// Every membership, as (view, member) pairs.
+  Future<Set<(String, String)>> members() => _read(
+    (database) async => {
+      for (final row
+          in await database
+              .customSelect(
+                'SELECT view_id AS v, member AS m FROM view_members',
+              )
+              .get())
+        (row.read<String>('v'), row.read<String>('m')),
+    },
+  );
+
+  /// The ids of every wallet row, whichever views list it.
+  Future<Set<String>> walletRows() => _read(
+    (database) async => {
+      for (final row
+          in await database.customSelect('SELECT id FROM wallets').get())
+        row.read<String>('id'),
+    },
+  );
+
   /// Puts the credential of [view] in a cooldown of 30 seconds, as a fourth
   /// failure would.
   Future<void> cool(String view) {
