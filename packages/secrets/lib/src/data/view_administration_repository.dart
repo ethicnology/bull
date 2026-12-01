@@ -670,6 +670,18 @@ Future<void> clearSeedDeletion(SecretsDatabase database, Fingerprint secret) =>
       await revokeSeedProofs(database, secret);
     });
 
+/// Withdraws the pending deletion of [secret]: something outside the
+/// inventory came to reference it after the decision, so its words stay.
+Future<void> withdrawSeedDeletion(
+  SecretsDatabase database,
+  Fingerprint secret,
+) => inventoryWriteTransaction(database, () async {
+  await serializeInventoryWrites(database);
+  await (database.delete(
+    database.pendingSeedDeletions,
+  )..where((row) => row.fingerprint.equals(secret.hex))).go();
+});
+
 /// The seeds whose words are pending deletion.
 Future<List<Fingerprint>> pendingSeedDeletions(
   SecretsDatabase database,
