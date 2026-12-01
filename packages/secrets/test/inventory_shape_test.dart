@@ -10,11 +10,30 @@ import 'support/view_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final table in ['pending_seed_deletions', 'pending_native_cleanups']) {
-    test('a file without $table is refused as a schema mismatch', () async {
+  final outdated = <String, List<String>>{
+    'a file without pending_seed_deletions': [
+      'DROP TABLE pending_seed_deletions',
+    ],
+    'a file without pending_native_cleanups': [
+      'DROP TABLE pending_native_cleanups',
+    ],
+    'a file whose seed revocations hold a time, not a revision': [
+      'DROP TABLE seed_revocations',
+      'CREATE TABLE seed_revocations (fingerprint TEXT NOT NULL PRIMARY KEY, '
+          'revoked_at INTEGER NOT NULL)',
+    ],
+    'a file with one native cleanup per wallet': [
+      'DROP TABLE pending_native_cleanups',
+      'CREATE TABLE pending_native_cleanups (wallet_id TEXT NOT NULL '
+          'PRIMARY KEY, network TEXT NOT NULL, generation INTEGER NOT NULL, '
+          'claimed INTEGER NOT NULL DEFAULT 0)',
+    ],
+  };
+  for (final MapEntry(key: shape, value: statements) in outdated.entries) {
+    test('$shape is refused as a schema mismatch', () async {
       final fixture = await ViewFixture.create();
       addTearDown(fixture.close);
-      await fixture.sql(['DROP TABLE $table']);
+      await fixture.sql(statements);
       final opened = await InventoryStore.open(
         fixture.file,
         fixture.admission,
