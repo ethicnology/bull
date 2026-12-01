@@ -118,6 +118,22 @@ void main() {
   });
 
   multiViewSuite(() {
+    test('a first PIN set while creating a view signals the veto', () async {
+      final signals = <bool>[];
+      final subscription = inventory.backgroundVetoChanges.listen(signals.add);
+      addTearDown(subscription.cancel);
+
+      ok(
+        await present(inventory.openedViews).administration.create(
+          name: 'B',
+          protection: const ViewProtection.everyView('1234'),
+        ),
+      );
+      await pumpEventQueue();
+
+      expect(signals, [true]);
+    });
+
     test('a credential on another view vetoes every descriptor and every '
         'Ark reminder of the unprotected view', () async {
       final secrets = Secrets(
