@@ -18,6 +18,7 @@ final class _Evidence implements InventoryBackupVerification {
   Future<Result<BackupProof, SecretFailure>> verify(
     Fingerprint secret, {
     ({String walletId, bool regtest})? replacingWallet,
+    String? view,
   }) async =>
       Ok(tested.contains(secret) ? BackupProof.verified : BackupProof.missing);
 }
@@ -68,6 +69,8 @@ final class _Installation {
     if (held) {
       await fixture.sqlWhileOpen(inventory, [
         "INSERT INTO view_members (view_id, member) VALUES ('b', 'secret:${seed.hex}')",
+        'INSERT INTO wallet_members (view_id, wallet_id, label, birthday, '
+            "is_default) VALUES ('b', '${_wallet(seed).id}', NULL, NULL, 0)",
       ]);
     }
     final references = SeedReferences.forInventory(
@@ -247,6 +250,76 @@ void _suite() {
     }
     expect(transcripts[true], transcripts[false]);
     expect(transcripts[false], [false, 'ParentCustodyBackupRequiredFailure']);
+  });
+
+  test('words of a seed only an unopened view holds are never deleted, and '
+      'the deletion reads the same', () async {
+    const words = [
+      'legal', 'winner', 'thank', 'year', 'wave', 'sausage', //
+      'worth', 'useful', 'legal', 'winner', 'thank', 'yellow',
+    ];
+    final transcripts = <bool, List<Object?>>{};
+    for (final held in [false, true]) {
+      final fixture = await ViewFixture.create();
+      await fixture.sql([
+        "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+      ]);
+      final authority = SessionAuthority();
+      final evidence = _Evidence();
+      final inventory = ok(
+        await SecretsInventory.open(
+          file: fixture.file,
+          admission: fixture.admission,
+          authority: authority,
+          backupVerification: evidence,
+        ),
+      );
+      try {
+        final secrets = Secrets(
+          scratchDirectory: () async => fixture.directory.path,
+          authority: authority,
+        );
+        final references = SeedReferences.forInventory(
+          inventory,
+          admission: SqliteParentCustodyAdmission(
+            directory: () async => fixture.directory.path,
+            mayCreate: true,
+          ),
+          backupVerification: evidence,
+        );
+        if (held) {
+          authority.grant('b');
+          final seed = ok(
+            await secrets.import(words: words, language: Language.english),
+          ).id;
+          ok(await inventory.registerWallet(_wallet(seed)));
+        }
+        // The exact path of the review: the session imports the words, which
+        // grants it the seed before any membership, then deletes it.
+        authority.grant('all');
+        final seed = ok(
+          await secrets.import(words: words, language: Language.english),
+        ).id;
+        evidence.tested.add(seed);
+        final deleted = await references.deleteUnreferenced(secrets, seed);
+        transcripts[held] = [
+          _outcome(deleted),
+          _outcome(await secrets.fetch(seed)),
+        ];
+        if (held) {
+          authority.grant('b');
+          expect(ok(await secrets.fetch(seed)).id, seed);
+          expect(ok(await inventory.listWallets()).map((wallet) => wallet.id), [
+            _wallet(seed).id,
+          ]);
+        }
+      } finally {
+        await inventory.close();
+        await fixture.close();
+      }
+    }
+    expect(transcripts[true], transcripts[false]);
+    expect(transcripts[false], ['ok', 'SecretNotFoundFailure']);
   });
 }
 
