@@ -359,6 +359,7 @@ class Bull {
           openWallet: openWallet,
           readInSession: (read) => inventory.readInSession(read),
           scope: WalletPropertyScope.of(sessionAuthority),
+          installationWideStores: inventory.installationWideStores,
         ),
         openElectrum: (readPreferences, tor) => Electrum.open(
           file: electrumFile,

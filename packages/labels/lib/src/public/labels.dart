@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:meta/meta.dart';
 import 'package:legacy_storage/coordination.dart';
 import 'package:secrets/secrets.dart';
-import 'package:secrets/storage.dart' show WalletPropertyScope;
+import 'package:secrets/storage.dart'
+    show InstallationWideStores, WalletPropertyScope;
 
 import '../data/labels_import.dart';
 import '../data/labels_store.dart';
@@ -75,6 +76,7 @@ class Labels {
     freezeAttributedOutpoints,
     required Future<Wallet> Function(String) openWallet,
     required ReadOwnedOutpointsInSession readInSession,
+    required InstallationWideStores installationWideStores,
     WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) async {
     try {
@@ -100,6 +102,7 @@ class Labels {
             freezeAttributedOutpoints: freezeAttributedOutpoints,
             openWallet: openWallet,
             readInSession: readInSession,
+            installationWideStores: installationWideStores,
             store: store,
             scope: scope,
           );
@@ -137,6 +140,7 @@ class Labels {
     freezeAttributedOutpoints,
     required Future<Wallet> Function(String) openWallet,
     required ReadOwnedOutpointsInSession readInSession,
+    required InstallationWideStores installationWideStores,
     WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) {
     final repository = DriftLabelsRepository(database: database, scope: scope);
@@ -167,6 +171,7 @@ class Labels {
           LabelFormat.bip329: converter,
         }),
         walletFreeze: freezes,
+        installation: installationWideStores,
       ),
       importLabels: ImportLabelsUsecase(
         labelRepository: repository,
@@ -179,8 +184,15 @@ class Labels {
 
   int maxImportBytes(LabelFormat format) => _converter.maxImportBytes(format);
 
+  /// The labels of the installation in [format]. Refused with
+  /// [LabelsExportUnavailableFailure] while [exportAvailable] is false.
   Future<Result<String, LabelFailure>> exportLabels(LabelFormat format) =>
       _export.call(format);
+
+  /// Whether [exportLabels] may run now: false in a build with multiple views
+  /// once a PIN exists (R3), since the store holds every view's labels. Read
+  /// again before showing an export entry.
+  Future<bool> exportAvailable() => _export.available();
 
   Future<Result<int, LabelFailure>> importLabels(
     String content,
@@ -276,13 +288,22 @@ Labels createLabelsForTesting({
   freezeAttributedOutpoints,
   required Future<Wallet> Function(String) openWallet,
   ReadOwnedOutpointsInSession readInSession = _testReadInSession,
+  InstallationWideStores installationWideStores = const _StoresOn(),
 }) => Labels._usingDatabase(
   database: database,
   listAttributedFreezes: listAttributedFreezes,
   freezeAttributedOutpoints: freezeAttributedOutpoints,
   openWallet: openWallet,
   readInSession: readInSession,
+  installationWideStores: installationWideStores,
 );
+
+final class _StoresOn implements InstallationWideStores {
+  const _StoresOn();
+
+  @override
+  Future<bool> off() async => false;
+}
 
 Future<Result<List<Outpoint>, SecretFailure>> _testReadInSession(
   Future<List<Outpoint>> Function() read,
