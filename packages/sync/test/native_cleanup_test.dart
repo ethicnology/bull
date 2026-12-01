@@ -399,6 +399,33 @@ void main() {
       expect(_value(await runtime.issuedReceiveIndex(row.key)), issued);
     });
   }
+
+  test(
+    'a replacement whose deletion keeps failing refuses the creation, '
+    'keeps the row and the owed cleanup, and succeeds once it can delete',
+    () async {
+      final runtime = open();
+      addTearDown(runtime.close);
+      catalog.rows[row.key.id] = row;
+      _value(await runtime.create(row.key));
+      final removed = present(_value(await runtime.generation(row.key)));
+      cleanups.owed.add((key: row.key, generation: removed));
+      // The store cannot be unlinked: the removed incarnation is never adopted.
+      await Process.run('chmod', ['0555', directory.path]);
+      addTearDown(() => Process.run('chmod', ['0755', directory.path]));
+      expect(await runtime.create(row.key), isA<Err<void, SyncFailure>>());
+      expect(catalog.rows, contains(row.key.id));
+      expect(cleanups.owed, [(key: row.key, generation: removed)]);
+      await Process.run('chmod', ['0755', directory.path]);
+      _value(await runtime.create(row.key));
+      expect(
+        present(_value(await runtime.generation(row.key))),
+        greaterThan(removed),
+      );
+      expect(cleanups.owed, isEmpty);
+      _value(await runtime.receive(row.key));
+    },
+  );
 }
 
 T present<T extends Object>(T? value) {
