@@ -294,6 +294,30 @@ void main() {
     expect(_value(await runtime.generation(row.key)), created);
     _value(await runtime.receive(row.key));
   });
+
+  test('a cleanup that runs during an import of the same wallet stays owed '
+      'for that import, across a stop', () async {
+    var runtime = open();
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    final removed = present(_value(await runtime.generation(row.key)));
+    catalog.rows.remove(row.key.id);
+    // An import prepares while the removed incarnation is still active.
+    _value(await runtime.prepareCreate(row.key));
+    // The removal's late cleanup runs before the import registers.
+    cleanups.owed.add((key: row.key, generation: removed));
+    _value(await runtime.delete(row.key, generation: removed));
+    expect(cleanups.owed, [(key: row.key, generation: removed)]);
+    // The import registers its row, and the app stops before it creates.
+    catalog.rows[row.key.id] = row;
+    await runtime.close();
+    runtime = open();
+    addTearDown(runtime.close);
+    _value(await runtime.initialize());
+    expect(catalog.rows, contains(row.key.id));
+    expect(cleanups.owed, isEmpty);
+    _value(await runtime.receive(row.key));
+  });
 }
 
 T present<T extends Object>(T? value) {
