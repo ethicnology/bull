@@ -30,7 +30,7 @@ final class UnreadableSecret extends SecretEntry {
   String toString() => 'UnreadableSecret($id, ${failure.runtimeType})';
 }
 
-/// The repository as one handle sees it: every use of material is checked against the session the handle was issued in.
+/// The repository as one handle sees it: every use of material is checked against the session the handle was issued in, and against the view in use still holding the seed, or the session still holding a proof of it that no deletion revoked. A handle taken before its view left the seed reads as one for a seed that is gone.
 final class _ScopedRepository {
   final SecretRepository _inner;
   final SessionScope _scope;
@@ -41,13 +41,19 @@ final class _ScopedRepository {
     SecretInfo info,
     FutureOr<T> Function(SecretMaterial material) body, {
     FutureOr<void> Function(T value)? discard,
-  }) => _inner.use(info, body, scope: _scope, discard: discard);
+  }) async => !_scope.isCurrent || await _scope.mayUse(info.id)
+      // A session that ended keeps the failure it always had.
+      ? _inner.use(info, body, scope: _scope, discard: discard)
+      : const Err(secretNotInViewFailure);
 
   Future<Result<T, SecretFailure>> useMnemonic<T>(
     SecretInfo info,
     FutureOr<T> Function(Mnemonic material) body, {
     FutureOr<void> Function(T value)? discard,
-  }) => _inner.useMnemonic(info, body, scope: _scope, discard: discard);
+  }) async => !_scope.isCurrent || await _scope.mayUse(info.id)
+      // A session that ended keeps the failure it always had.
+      ? _inner.useMnemonic(info, body, scope: _scope, discard: discard)
+      : const Err(secretNotInViewFailure);
 }
 
 /// A stored secret, and everything that can be done with it.

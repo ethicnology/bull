@@ -223,6 +223,10 @@ final class SessionScope {
   /// Whether the session this scope was taken in is still the live one.
   bool get isCurrent => _authority.isCurrent(token);
 
+  /// Whether this session's view may still use [id], now.
+  @internal
+  Future<bool> mayUse(Fingerprint id) => _authority.mayUse(token, id);
+
   /// Records words of [id] the user retyped in this session.
   @internal
   void noteWordsProved(Fingerprint id, {required bool complete}) =>
