@@ -120,7 +120,10 @@ class DeleteWalletUsecase {
     // origin never holds or keeps a seed (#2634).
     final fingerprint = wallet.secretFingerprint;
     if (wallet.signer == WalletSigner.local && fingerprint != null) {
-      await _deleteOrphanSeed(fingerprint);
+      await _deleteOrphanSeed(
+        fingerprint,
+        session: multiViewSupported ? started : null,
+      );
     }
     return const Ok(null);
   }
@@ -205,8 +208,18 @@ class DeleteWalletUsecase {
   /// deletion the user asked for. A seed without a tested backup stays too:
   /// keeping key material is recoverable, deleting it is not, and its
   /// membership still needs a proof before the view can take a PIN.
-  Future<void> _deleteOrphanSeed(Fingerprint fingerprint) async {
-    switch (await _references.deleteUnreferenced(_secrets, fingerprint)) {
+  ///
+  /// With [session], the custody decision runs in the view the deletion
+  /// started in, or not at all.
+  Future<void> _deleteOrphanSeed(
+    Fingerprint fingerprint, {
+    SessionToken? session,
+  }) async {
+    switch (await _references.deleteUnreferenced(
+      _secrets,
+      fingerprint,
+      session: session,
+    )) {
       case Ok():
         log.fine('Seed deleted source=wallet_cleanup');
       case Err(failure: ParentCustodyReferencedFailure()):
