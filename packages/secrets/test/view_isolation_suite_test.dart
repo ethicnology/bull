@@ -163,13 +163,13 @@ void _suite() {
       expect(ok(await inventory.referencedFingerprints()), [inA]);
     });
 
-    test('the deletion check still counts the seeds of every view', () async {
+    test('the deletion check counts the seeds of the view in use', () async {
       final references = SeedReferences.forInventory(
         inventory,
         admission: _NoAdmission(),
         backupVerification: _NoBackups(),
       );
-      expect(ok(await references.isReferenced(inA)), isTrue);
+      expect(ok(await references.isReferenced(inA)), isFalse);
       expect(ok(await references.isReferenced(inB)), isTrue);
     });
   });

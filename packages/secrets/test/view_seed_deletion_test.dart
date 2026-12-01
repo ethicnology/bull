@@ -197,4 +197,65 @@ void _suite() {
       ]);
     },
   );
+
+  test('another owner\'s reference to a seed only other views hold neither '
+      'counts nor refuses', () async {
+    final transcripts = <bool, List<Object?>>{};
+    for (final held in [false, true]) {
+      final fixture = await ViewFixture.create();
+      await fixture.sql([
+        "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+      ]);
+      final authority = SessionAuthority();
+      final evidence = _Evidence();
+      final inventory = ok(
+        await SecretsInventory.open(
+          file: fixture.file,
+          admission: fixture.admission,
+          authority: authority,
+          backupVerification: evidence,
+        ),
+      );
+      try {
+        final secrets = Secrets(
+          scratchDirectory: () async => fixture.directory.path,
+          authority: authority,
+        );
+        authority.grant('b');
+        final seed = ok(await secrets.generate()).id;
+        if (held) ok(await inventory.registerWallet(_wallet(seed)));
+        final references = SeedReferences.forInventory(
+          inventory,
+          admission: SqliteParentCustodyAdmission(
+            directory: () async => fixture.directory.path,
+            mayCreate: true,
+          ),
+          backupVerification: evidence,
+        );
+        // An installation-wide owner, as Ark accounts are, refers to the
+        // seed of view B.
+        if (held) references.register(_Owner({seed}));
+        authority.grant('all');
+        transcripts[held] = [
+          ok(await references.isReferenced(seed)),
+          _outcome(await references.deleteUnreferenced(secrets, seed)),
+        ];
+      } finally {
+        await inventory.close();
+        await fixture.close();
+      }
+    }
+    expect(transcripts[true], transcripts[false]);
+    expect(transcripts[false], [false, 'ParentCustodyBackupRequiredFailure']);
+  });
+}
+
+final class _Owner implements SeedReferencePort {
+  final Set<Fingerprint> references;
+
+  _Owner(this.references);
+
+  @override
+  Future<Result<Set<Fingerprint>, Failure>> getCustodyFingerprints() async =>
+      Ok(references);
 }
