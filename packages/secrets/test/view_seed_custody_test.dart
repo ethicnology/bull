@@ -124,9 +124,13 @@ void _suite() {
     expect(ok(await second.secrets.fetch(seed)).id, seed);
   });
 
-  Future<bool> stored() async => ok(
-    await first.secrets.contains(words: _words, language: Language.english),
-  );
+  /// Whether the keystore still holds [_words]' entry, whatever any view
+  /// may see of it.
+  Future<bool> stored() async =>
+      (FlutterSecureStoragePlatform.instance as FakeSecureStoragePlatform)
+          .entries
+          .keys
+          .any((key) => key.startsWith('seed_'));
 
   Future<int> pendingRows() =>
       fixture.count('SELECT COUNT(*) AS n FROM pending_seed_deletions');
@@ -376,7 +380,13 @@ void _suite() {
       ),
       isFalse,
     );
-    expect(await stored(), isFalse);
+    expect(
+      ok(
+        await first.secrets.contains(words: _words, language: Language.english),
+      ),
+      isFalse,
+    );
+    expect(await stored(), isTrue, reason: 'still in the keystore');
   });
 
   test('a keystore that refuses the deletion reads the same as leaving the '
@@ -498,4 +508,31 @@ void _suite() {
     await first.takeWords();
     ok(await first.inventory.registerWallet(_wallet(seed, 'again')));
   });
+
+  test('an owner outside the inventory that refers to the seed after the '
+      'decision keeps its words', () async {
+    final seed = await first.takeWords();
+    ok(await first.inventory.registerWallet(_wallet(seed)));
+    ok(await first.inventory.removeWallet(_wallet(seed).id));
+    // Ark creates an account for the seed while the deletion is decided.
+    final owner = _LateOwner(seed, after: 2);
+    first.references.register(owner);
+    ok(await first.references.deleteUnreferenced(first.secrets, seed));
+    expect(await stored(), isTrue);
+    expect(await pendingRows(), 0);
+  });
+}
+
+/// An owner outside the inventory that starts referring to [seed] after
+/// [after] reads.
+final class _LateOwner implements SeedReferencePort {
+  final Fingerprint seed;
+  final int after;
+  var _reads = 0;
+
+  _LateOwner(this.seed, {required this.after});
+
+  @override
+  Future<Result<Set<Fingerprint>, Failure>> getCustodyFingerprints() async =>
+      Ok(++_reads > after ? {seed} : const <Fingerprint>{});
 }
