@@ -263,6 +263,8 @@ secrets-multiview-test:
 	@(cd packages/secrets && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/view_*_test.dart test/last_view_test.dart test/supported_view_format_test.dart)
 	@(cd packages/sync && fvm flutter test --enable-vmservice --dart-define=BULL_MULTI_VIEW=true test/secrets_wallet_catalog_test.dart)
 	@(cd features/views && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/secrets_views_port_test.dart test/views_route_gate_test.dart)
+	@(cd features/access && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/ui/pin_code_unlock_input_screen_test.dart)
+	@(cd features/settings && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/ui/mirage_settings_entry_test.dart test/ui/settings_search_test.dart)
 	@(cd features/settings && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/wallet_details/domain/delete_wallet_views_test.dart)
 	@(cd features/ark && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/ark_background_locked_veto_test.dart)
 	@(cd packages/labels && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/application/usecases/export_labels_usecase_test.dart)
@@ -274,7 +276,7 @@ secrets-multiview-test:
 	@(cd features/silent && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/domain/usecases/get_sp_feature_gate_usecase_test.dart)
 	@(cd features/swap && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/list_restorable_swaps_usecase_test.dart)
 	@(cd features/backups && fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/backup_settings_screen_test.dart)
-	@fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/background_tasks/wallet_task_locked_veto_test.dart test/features/overview/domain/ongoing_swaps_test.dart test/features/transactions/application/usecases/get_transaction_swap_usecase_test.dart test/features/transactions/application/usecases/get_transactions_usecase_test.dart test/features/app_startup/ui/startup_error_screens_test.dart
+	@fvm flutter test --dart-define=BULL_MULTI_VIEW=true test/features/overview/domain/overview_view_switch_test.dart test/features/overview/ui/widgets/home_view_switcher_test.dart test/background_tasks/wallet_task_locked_veto_test.dart test/features/overview/domain/ongoing_swaps_test.dart test/features/transactions/application/usecases/get_transaction_swap_usecase_test.dart test/features/transactions/application/usecases/get_transactions_usecase_test.dart test/features/app_startup/ui/startup_error_screens_test.dart
 
 .PHONY: secrets-drift-migrations
 secrets-drift-migrations:
@@ -561,7 +563,7 @@ unit-test:
 		echo "Skipping multiple-view tests: disabled for this per-member job."; \
 	elif [ "$(TEST_SHARD_INDEX)" != 0 ]; then \
 		echo "Skipping multiple-view tests: they run only in shard 0."; \
-	elif [ -n "$(TEST_PACKAGES)" ] && ! printf ',%s,' "$(TEST_PACKAGES)" | grep -Eq ',(secrets|sync|views|bull_ark|background_tasks|labels|bull_logs|settings|transactions|bull_recoverbull|bull_exchange|exchange|silent|swaps|swap_feature|overview|bb_mobile|startup|backups|receive),'; then \
+	elif [ -n "$(TEST_PACKAGES)" ] && ! printf ',%s,' "$(TEST_PACKAGES)" | grep -Eq ',(secrets|sync|views|access|bull_ark|background_tasks|labels|bull_logs|settings|transactions|bull_recoverbull|bull_exchange|exchange|silent|swaps|swap_feature|overview|bb_mobile|startup|backups|receive),'; then \
 		echo "Skipping multiple-view tests: no member they cover is impacted."; \
 	else \
 		$(MAKE) secrets-multiview-test; \
