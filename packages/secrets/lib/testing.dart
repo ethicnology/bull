@@ -13,6 +13,7 @@ export 'src/testing/testing.dart'
         ExchangeKeychainProbe,
         LegacyExchangeKeychainFixture,
         lockForTesting,
+        openInventoryForTesting,
         openViewForTesting,
         paintedTextOf,
         unlockedSessionAuthority;
