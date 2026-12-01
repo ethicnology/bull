@@ -316,6 +316,7 @@ void main() {
         ViewsFeature.mount(
           inventory: inventoryFixture.inventory,
           enabled: false,
+          onBackUp: (_) async {},
         ),
       );
       final signerServices = GetIt.asNewInstance();
