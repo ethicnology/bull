@@ -451,4 +451,35 @@ void _suite() {
     );
     expect(ok(await first.secrets.fetch(seed)).id, seed, reason: 'B kept it');
   });
+
+  test('a view that left a shared seed finds its words no more than after '
+      'an unshared deletion', () async {
+    final readings = <bool, String>{};
+    for (final held in [false, true]) {
+      await first.inventory.close();
+      await second.inventory.close();
+      await fixture.close();
+      fixture = await ViewFixture.create();
+      await fixture.sql([
+        "INSERT INTO views (id, name, background_enabled) VALUES ('b', 'B', 1)",
+      ]);
+      first = await _Connection.open(fixture, evidence);
+      second = await _Connection.open(fixture, evidence);
+      final seed = await first.takeWords();
+      ok(await first.inventory.registerWallet(_wallet(seed)));
+      if (held) {
+        second.authority.grant('b');
+        await second.takeWords();
+        ok(await second.inventory.registerWallet(_wallet(seed, 'theirs')));
+      }
+      ok(await first.inventory.removeWallet(_wallet(seed).id));
+      ok(await first.references.deleteUnreferenced(first.secrets, seed));
+      final found = ok(
+        await first.secrets.find(words: _words, language: Language.english),
+      );
+      readings[held] = found == null ? 'absent' : 'found';
+    }
+    expect(readings[true], readings[false]);
+    expect(readings[false], 'absent');
+  });
 }
