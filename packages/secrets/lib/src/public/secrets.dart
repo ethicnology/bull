@@ -84,7 +84,7 @@ final class Secrets {
       // bdk generates English words.
       language: Language.english,
       rejectExisting: true,
-    )).map((info) => _handle(info, scope, made: true)),
+    )).asyncMap((info) => _made(info, scope)),
   );
 
   /// Imports user-supplied words and returns a newly stored secret. The caller must release its input afterwards. Invalid words return [InvalidMnemonicFailure]; an existing secret of the view in use returns [SecretAlreadyExistsFailure] without changing storage. With several views, words of a seed only other views hold return it as a fresh import would, without changing storage.
@@ -109,10 +109,10 @@ final class Secrets {
     if (stored case Err(failure: SecretAlreadyExistsFailure(:final id))) {
       if (!await _authority.mayUse(scope.token, id)) {
         return (await _repository.describe(id))
-            .map((info) => _handle(info, scope, made: true));
+            .asyncMap((info) => _made(info, scope));
       }
     }
-    return stored.map((info) => _handle(info, scope, made: true));
+    return stored.asyncMap((info) => _made(info, scope));
   });
 
   // ----------------------------------------------------------------- queries
@@ -208,8 +208,8 @@ final class Secrets {
         when await _authority.isPendingDeletion(info.id)) {
       return const Ok(null);
     }
-    return found.map(
-      (info) => info == null ? null : _handle(info, scope, made: true),
+    return found.asyncMap(
+      (info) async => info == null ? null : await _made(info, scope),
     );
   });
 
@@ -313,10 +313,10 @@ final class Secrets {
           key: key.hex,
           passphrase: passphrase,
           allowUnverified: allowUnverified,
-        )).map((restored) {
+        )).asyncMap((restored) async {
           log.fine('secret.backup.restored');
           return (
-            secret: _handle(restored.info, scope, made: true),
+            secret: await _made(restored.info, scope),
             metadata: restored.metadata,
           );
         }),
@@ -397,8 +397,14 @@ final class Secrets {
     return token == null ? null : SessionScope(_authority, token);
   }
 
-  Secret _handle(SecretInfo info, SessionScope scope, {bool made = false}) {
-    if (made) _authority.noteMade(scope.token, info.id);
+  /// A handle for a seed the session just made or proved the words of: the
+  /// proof is recorded under the seed's current revision first.
+  Future<Secret> _made(SecretInfo info, SessionScope scope) async {
+    await _authority.noteMade(scope.token, info.id);
+    return _handle(info, scope);
+  }
+
+  Secret _handle(SecretInfo info, SessionScope scope) {
     return Secret(
       info,
       repository: _repository,
@@ -559,4 +565,13 @@ void _requireKeySegment(String segment, String label) {
       'must be non-empty and free of "/"',
     );
   }
+}
+
+extension _AsyncMap<T> on Result<T, SecretFailure> {
+  Future<Result<U, SecretFailure>> asyncMap<U>(
+    Future<U> Function(T value) transform,
+  ) async => switch (this) {
+    Ok(:final value) => Ok(await transform(value)),
+    Err(:final failure) => Err(failure),
+  };
 }

@@ -566,24 +566,23 @@ Future<SeedDeletion> decideSeedDeletion(
   return SeedDeletion.pending;
 }, catalogueChanged: (_) => true);
 
-/// Voids every proof any connection's session holds of [secret] so far: a
-/// registration must rest on words supplied after this point.
+/// Voids every proof any connection's session holds of [secret] so far, by
+/// incrementing its revision in the caller's transaction: a registration must
+/// rest on words supplied after this point.
 Future<void> revokeSeedProofs(SecretsDatabase database, Fingerprint secret) =>
-    database
-        .into(database.seedRevocations)
-        .insertOnConflictUpdate(
-          SeedRevocationsCompanion.insert(
-            fingerprint: secret.hex,
-            revokedAt: SessionAuthority.stamp(),
-          ),
-        );
+    database.customStatement(
+      'INSERT INTO seed_revocations (fingerprint, revision) VALUES (?, 1) '
+      'ON CONFLICT (fingerprint) DO UPDATE SET revision = revision + 1',
+      [secret.hex],
+    );
 
-/// When [secret]'s proofs were last voided, null if never.
-Future<int?> seedRevokedAt(SecretsDatabase database, String secret) async =>
+/// [secret]'s current revision, 0 while no proof of it was ever voided.
+Future<int> seedRevision(SecretsDatabase database, String secret) async =>
     (await (database.select(
           database.seedRevocations,
         )..where((row) => row.fingerprint.equals(secret))).getSingleOrNull())
-        ?.revokedAt;
+        ?.revision ??
+    0;
 
 /// A pending seed deletion as a registration sees it.
 enum SeedDeletionState {
