@@ -515,8 +515,8 @@ final class SecretsInventory implements WalletInventory {
   /// Runs a credential command and signals the veto afterwards, whatever its
   /// result: a command reported failed may still have committed, so the veto
   /// is read again rather than inferred.
-  Future<Result<void, SecretFailure>> _changingCredential(
-    Future<Result<void, SecretFailure>> Function() command,
+  Future<Result<T, SecretFailure>> _changingCredential<T>(
+    Future<Result<T, SecretFailure>> Function() command,
   ) async {
     try {
       return await command();

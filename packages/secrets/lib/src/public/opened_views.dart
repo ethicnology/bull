@@ -105,30 +105,32 @@ final class ViewAdministration {
     String? currentPin,
   }) async {
     if (_stale) return const Err(inventorySessionChangedFailure);
-    final result = await _inventory._inSession<ViewSummary>(
-      (session, view) async {
-        final created = await _inventory._administration.create(
-          source: view,
-          name: name,
-          secrets: secrets,
-          publicWallets: publicWallets,
-          protection: protection,
-          opened: _inventory._openedCredentials,
-          currentPin: currentPin,
-        );
-        switch (created) {
-          case Err(:final failure):
-            return Err(failure);
-          case Ok(:final value):
-            final granted = await _inventory._granted(
-              session,
-              Ok(value.credentials),
-            );
-            return granted.map((_) => value.view);
-        }
-      },
-      preserveCommittedCommand: true,
-      expect: _token,
+    final result = await _inventory._changingCredential(
+      () => _inventory._inSession<ViewSummary>(
+        (session, view) async {
+          final created = await _inventory._administration.create(
+            source: view,
+            name: name,
+            secrets: secrets,
+            publicWallets: publicWallets,
+            protection: protection,
+            opened: _inventory._openedCredentials,
+            currentPin: currentPin,
+          );
+          switch (created) {
+            case Err(:final failure):
+              return Err(failure);
+            case Ok(:final value):
+              final granted = await _inventory._granted(
+                session,
+                Ok(value.credentials),
+              );
+              return granted.map((_) => value.view);
+          }
+        },
+        preserveCommittedCommand: true,
+        expect: _token,
+      ),
     );
     if (result case Ok(:final value) when !_stale) {
       _inventory._mergeOpened([value]);
@@ -170,19 +172,21 @@ final class ViewAdministration {
   }) async {
     if (_stale) return const Err(inventorySessionChangedFailure);
     if (!_opened(id)) return const Err(viewNotOpenFailure);
-    return _inventory._inSession(
-      (session, view) async => _inventory._granted(
-        session,
-        await _inventory._access.setPin(
-          pin,
-          id.value,
-          opened: _inventory._openedCredentials,
-          activeView: view,
-          currentPin: currentPin,
+    return _inventory._changingCredential(
+      () => _inventory._inSession(
+        (session, view) async => _inventory._granted(
+          session,
+          await _inventory._access.setPin(
+            pin,
+            id.value,
+            opened: _inventory._openedCredentials,
+            activeView: view,
+            currentPin: currentPin,
+          ),
         ),
+        preserveCommittedCommand: true,
+        expect: _token,
       ),
-      preserveCommittedCommand: true,
-      expect: _token,
     );
   }
 
