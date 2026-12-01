@@ -64,7 +64,8 @@ class SeedReferences {
   /// the view in use instead of being trashed: the outcome is the same, and
   /// no seed is deleted while a view holds it.
   /// The deletion belongs to [session], or else to the session in use when
-  /// it is called: a lock or a switch of view before its decision refuses it.
+  /// it is called: a lock or a switch of view before its decision refuses it,
+  /// and with several views one asked while locked is refused at once.
   /// A failed final state write may follow a successful trash: failure does not
   /// prove that the secret is still present. Preserve the tombstone.
   Future<Result<void, ParentCustodyFailure>> deleteUnreferenced(
@@ -73,7 +74,13 @@ class SeedReferences {
     bool reconcileBeforeDelete = false,
     SessionToken? session,
   }) {
-    final initiating = session ?? _view?.capture();
+    final view = _view;
+    final initiating = session ?? view?.capture();
+    // With several views a deletion asked while locked has no view to run
+    // in: refused now, never queued for whatever view the next unlock opens.
+    if (view != null && initiating == null) {
+      return Future.value(const Err(ParentCustodyInventoryFailure()));
+    }
     return _deleteUnreferenced(
       secrets,
       parent,
