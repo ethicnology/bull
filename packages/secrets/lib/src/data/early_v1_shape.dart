@@ -27,8 +27,8 @@ Future<bool> hasLastViewColumn(SecretsDatabase database) async {
 }
 
 /// Whether the file has the current v1 shape: a failure counter per
-/// credential, a membership per listed wallet and the pending-deletion
-/// records. Development files written before them are refused, never adapted:
+/// credential, a membership per listed wallet, the pending-deletion records,
+/// native cleanups keyed by wallet and generation, and seed revisions. Development files written before them are refused, never adapted:
 /// schema v1 is unpublished, so the development install is reset.
 Future<bool> hasCurrentV1Shape(SecretsDatabase database) async {
   final rows = await database.customSelect('''
@@ -39,14 +39,13 @@ Future<bool> hasCurrentV1Shape(SecretsDatabase database) async {
                 WHERE type = 'table' AND name = 'credential_skips') AS skips,
         EXISTS (SELECT 1 FROM sqlite_master
                 WHERE type = 'table' AND name = 'wallet_members') AS members,
-        EXISTS (SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'pending_native_cleanups')
+        (SELECT COUNT(*) FROM pragma_table_info('pending_native_cleanups')
+         WHERE pk > 0 AND name IN ('wallet_id', 'generation')) = 2
           AS cleanups,
         EXISTS (SELECT 1 FROM pragma_table_info('pending_seed_deletions')
                 WHERE name = 'claimed') AS deletions,
-        EXISTS (SELECT 1 FROM sqlite_master
-                WHERE type = 'table' AND name = 'seed_revocations')
-          AS revocations
+        EXISTS (SELECT 1 FROM pragma_table_info('seed_revocations')
+                WHERE name = 'revision') AS revocations
       ''').getSingle();
   return rows.read<int>('counters') == 1 &&
       rows.read<int>('skips') == 1 &&
