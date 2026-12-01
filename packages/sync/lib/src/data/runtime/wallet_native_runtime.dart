@@ -759,9 +759,10 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
   /// Deletes the recorded incarnation of each owed cleanup, or of [only]'s.
   /// A generation already gone, deleted or superseded, counts as done.
   ///
-  /// A cleanup that fails, or a record that cannot be read, is logged and
-  /// left owed: it never blocks the other wallets, nor an import of [only],
-  /// whose creation replaces the owed incarnation instead of adopting it.
+  /// A cleanup that fails is logged and left owed: it never blocks the other
+  /// wallets, nor an import of [only], whose creation replaces the owed
+  /// incarnation instead of adopting it. Records that cannot be read are
+  /// logged at start, and refuse an import of [only].
   ///
   /// Cleanups of the wallets in [skip] are left owed and their keys returned.
   Future<Set<WalletKey>> _replayCleanups({
@@ -774,7 +775,10 @@ final class WalletNativeRuntime implements WalletNativeLifecycle {
     switch (await cleanups.pending()) {
       case Ok(:final value):
         owed = value;
-      case Err():
+      case Err(:final failure):
+        // An import must not proceed on records it cannot read: it is
+        // refused before anything is registered.
+        if (only != null) throw WalletSnapshotException(failure);
         log.warning('Native cleanup replay deferred reason=records');
         return const {};
     }
