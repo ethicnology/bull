@@ -3,6 +3,7 @@ import 'package:legacy_storage/coordination.dart';
 import 'package:legacy_storage/owner_database.dart';
 import 'package:meta/meta.dart';
 import 'package:primitives/primitives.dart';
+import 'package:secrets/storage.dart' show WalletPropertyScope;
 
 import '../../domain/recoverbull_failure.dart';
 import '../../domain/wallet_backup_usage.dart';
@@ -11,16 +12,21 @@ import 'recoverbull_cutover.dart';
 import 'recoverbull_database.dart';
 import 'wallet_backup_import.dart';
 
+/// Backup facts per wallet. With several views each view keeps its own,
+/// keyed through [WalletPropertyScope]: a view's backup decisions never rest
+/// on another view's evidence.
 final class RecoverBullWalletBackups {
   final OwnerDatabase<RecoverBullDatabase> _store;
+  final WalletPropertyScope _scope;
 
-  const RecoverBullWalletBackups._(this._store);
+  const RecoverBullWalletBackups._(this._store, this._scope);
 
   @useResult
   static Future<Result<RecoverBullWalletBackups, RecoverBullFailure>> open({
     required RecoverBullCutover cutover,
     required RuntimeAdmission admission,
     required LegacySource legacy,
+    WalletPropertyScope scope = const WalletPropertyScope.unscoped(),
   }) async {
     switch (await cutover.open(admission)) {
       case Err():
@@ -34,7 +40,7 @@ final class RecoverBullWalletBackups {
             regtest: cutover.regtest,
           );
           published = true;
-          return Ok(RecoverBullWalletBackups._(value));
+          return Ok(RecoverBullWalletBackups._(value, scope));
         } on Exception catch (error) {
           return Err(recoverBullStorageFailure(error));
         } finally {
@@ -50,19 +56,22 @@ final class RecoverBullWalletBackups {
     String walletId,
   ) => _result(() async {
     final query = _database.select(_database.recoverbullWalletBackups)
-      ..where((row) => row.walletId.equals(walletId));
+      ..where((row) => row.walletId.equals(_scope.key(walletId)));
     final row = await query.getSingleOrNull();
-    return row == null ? null : backupUsageFromRow(row);
+    return row == null
+        ? null
+        : _withWalletId(backupUsageFromRow(row), walletId);
   });
 
   /// Claims a wallet usage without changing evidence for another identity.
   /// Existing members retain the evidence for their already-authorized seed.
   @internal
   Future<Result<void, RecoverBullFailure>> prepare(
-    WalletBackupUsage usage, {
+    WalletBackupUsage given, {
     required bool preserveVerified,
   }) => _result(
     () => _database.transaction(() async {
+      final usage = _withWalletId(given, _scope.key(given.walletId));
       final table = _database.recoverbullWalletBackups;
       // Claim the write lock before reading, including across connections.
       await _database.customStatement(
@@ -83,7 +92,8 @@ final class RecoverBullWalletBackups {
     }),
   );
 
-  /// Records a successful challenge for the verified secret in this store.
+  /// Records a successful challenge for the verified secret in this store,
+  /// on every wallet of that secret the view in use keeps facts for.
   @useResult
   Future<Result<void, RecoverBullFailure>> recordPhysicalVerification({
     required String walletId,
@@ -91,47 +101,52 @@ final class RecoverBullWalletBackups {
   }) async {
     try {
       final table = _database.recoverbullWalletBackups;
-      final verifiedWallet = table.createAlias('verified_wallet');
-      final changed =
-          await (_database.update(table)..where(
-                (row) =>
-                    row.secretFingerprint.equals(fingerprint.hex) &
-                    existsQuery(
-                      _database.selectOnly(verifiedWallet)
-                        ..addColumns([verifiedWallet.walletId])
-                        ..where(
-                          verifiedWallet.walletId.equals(walletId) &
-                              verifiedWallet.secretFingerprint.equals(
-                                fingerprint.hex,
-                              ),
-                        ),
-                    ),
-              ))
-              .write(
-                RecoverbullWalletBackupsCompanion(
-                  physicalBackupTested: const Value(true),
-                  latestPhysicalBackup: Value(
-                    DateTime.now().millisecondsSinceEpoch,
-                  ),
-                ),
-              );
-      return changed == 0 ? const Err(VaultStorageFailure()) : const Ok(null);
+      final rows = await (_database.select(
+        table,
+      )..where((row) => row.secretFingerprint.equals(fingerprint.hex))).get();
+      final key = _scope.key(walletId);
+      if (!rows.any((row) => row.walletId == key)) {
+        return const Err(VaultStorageFailure());
+      }
+      final owned = [
+        for (final row in rows)
+          if (_scope.owns(row.walletId)) row.walletId,
+      ];
+      await (_database.update(
+        table,
+      )..where((row) => row.walletId.isIn(owned))).write(
+        RecoverbullWalletBackupsCompanion(
+          physicalBackupTested: const Value(true),
+          latestPhysicalBackup: Value(DateTime.now().millisecondsSinceEpoch),
+        ),
+      );
+      return const Ok(null);
     } on Exception catch (error) {
       return Err(recoverBullStorageFailure(error));
     }
   }
 
+  /// The backup facts of [fingerprint] the view in use, or [view], keeps. The vault
+  /// records of the whole installation count for the first view only.
   @useResult
   Future<Result<SecretBackupProjection, RecoverBullFailure>> projection(
     Fingerprint fingerprint, {
     String? excludingWalletId,
-  }) => _result(
-    () => readSecretBackupProjection(
-      _database,
-      fingerprint.hex,
-      excludingWalletId: excludingWalletId,
-    ),
-  );
+    String? view,
+  }) {
+    final scope = view == null ? _scope : _scope.forView(view);
+    return _result(
+      () => readSecretBackupProjection(
+        _database,
+        fingerprint.hex,
+        excludingWalletId: excludingWalletId == null
+            ? null
+            : scope.key(excludingWalletId),
+        owns: scope.owns,
+        includeVaultStatus: scope.isFirstView,
+      ),
+    );
+  }
 
   Future<Result<T, RecoverBullFailure>> _result<T>(
     Future<T> Function() operation,
@@ -171,3 +186,12 @@ Future<Result<void, RecoverBullFailure>> removeWalletBackupForTesting(
     backups._database.recoverbullWalletBackups,
   )..where((row) => row.walletId.equals(walletId))).go();
 });
+
+WalletBackupUsage _withWalletId(WalletBackupUsage usage, String walletId) => (
+  walletId: walletId,
+  secretFingerprint: usage.secretFingerprint,
+  encryptedVaultTested: usage.encryptedVaultTested,
+  physicalBackupTested: usage.physicalBackupTested,
+  latestEncryptedBackup: usage.latestEncryptedBackup,
+  latestPhysicalBackup: usage.latestPhysicalBackup,
+);
