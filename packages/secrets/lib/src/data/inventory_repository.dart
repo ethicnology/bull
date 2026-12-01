@@ -288,6 +288,13 @@ final class InventoryRepository {
         return Set.unmodifiable(fingerprints);
       }, orElse: FetchSecretFailure.new);
 
+  /// The seeds [view] holds, by membership.
+  Future<Result<Set<Fingerprint>, SecretFailure>> heldSecrets(String view) =>
+      boundary(
+        () async => Set.unmodifiable(await viewSecrets(_database, view)),
+        orElse: FetchSecretFailure.new,
+      );
+
   /// Seeds held by locally signing wallets [view] lists. A local row without
   /// a valid seed reference fails the read, as in [custodyFingerprints].
   Future<Result<Set<Fingerprint>, SecretFailure>> viewCustodyFingerprints(

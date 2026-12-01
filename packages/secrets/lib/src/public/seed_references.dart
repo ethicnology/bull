@@ -73,7 +73,7 @@ class SeedReferences {
     if (state != ParentCustodyState.ready && !reconcileBeforeDelete) {
       return const Err(ParentCustodyStateFailure());
     }
-    switch (await _custody(scoped: true)) {
+    switch (await _custody()) {
       case Ok(:final value) when value.contains(parent):
         return const Err(ParentCustodyReferencedFailure());
       case Err():
@@ -129,18 +129,31 @@ class SeedReferences {
     return const Ok(null);
   });
 
-  /// Whether any owner still refers to [seed]. The decision is the only thing
-  /// published: the list behind it names the seeds of views the caller may not
-  /// open, and an unreadable reference is never an answer of "no".
+  /// Whether any owner still refers to [seed], as [deleteUnreferenced] judges
+  /// it. The decision is the only thing published, and an unreadable reference
+  /// is never an answer of "no". With several views it is the view in use's
+  /// answer: its own wallets, and other owners' references to seeds it holds.
   Future<Result<bool, Failure>> isReferenced(Fingerprint seed) async =>
       (await _custody()).map((all) => all.contains(seed));
 
-  Future<Result<Set<Fingerprint>, Failure>> _custody({
-    bool scoped = false,
-  }) async {
+  /// Every owner's references. With several views, the inventory's are the
+  /// wallets the view in use lists, and another owner's (Ark accounts) count
+  /// only for seeds that view holds: an owner keeps one list for the whole
+  /// installation, so a reference to a seed only other views hold must not
+  /// refuse what this view does.
+  Future<Result<Set<Fingerprint>, Failure>> _custody() async {
     final fingerprints = <Fingerprint>{};
-    final view = scoped ? _view : null;
+    final view = _view;
     try {
+      Set<Fingerprint>? held;
+      if (view != null) {
+        switch (await view.held()) {
+          case Ok(:final value):
+            held = value;
+          case Err():
+            return const Err(SeedReferencesUnavailable());
+        }
+      }
       for (final (index, owner) in List<SeedReferencePort>.of(
         _owners,
       ).indexed) {
@@ -149,7 +162,9 @@ class SeedReferences {
             : owner.getCustodyFingerprints();
         switch (await read) {
           case Ok(:final value):
-            fingerprints.addAll(value);
+            fingerprints.addAll(
+              index == 0 || held == null ? value : value.intersection(held),
+            );
           case Err():
             return const Err(SeedReferencesUnavailable());
         }
