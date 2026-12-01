@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:primitives/primitives.dart';
+import 'package:secrets/secrets.dart' show Secrets;
 import 'package:secrets/storage.dart';
 
 import 'support/view_fixture.dart';
@@ -13,17 +14,9 @@ void _suite() {
   late SessionAuthority authority;
   late SecretsInventory inventory;
   final aPublic = viewWallet('a-public');
-  final aLocal = viewWallet(
-    'a-local',
-    signer: 'local',
-    fingerprint: 'aaaaaaaa',
-  );
+  late RegisteredWallet aLocal;
   final bPublic = viewWallet('b-public');
-  final bLocal = viewWallet(
-    'b-local',
-    signer: 'local',
-    fingerprint: 'bbbbbbbb',
-  );
+  late RegisteredWallet bLocal;
 
   setUp(() async {
     fixture = await ViewFixture.create();
@@ -38,10 +31,19 @@ void _suite() {
         authority: authority,
       ),
     );
+    // A view takes a seed only with words supplied in the session.
+    final secrets = Secrets(
+      scratchDirectory: () async => fixture.directory.path,
+      authority: authority,
+    );
     authority.grant('all');
+    final a = ok(await secrets.generate()).id;
+    aLocal = viewWallet('a-local', signer: 'local', fingerprint: a.hex);
     ok(await inventory.registerWallet(aPublic));
     ok(await inventory.registerWallet(aLocal));
     authority.grant('b');
+    final b = ok(await secrets.generate()).id;
+    bLocal = viewWallet('b-local', signer: 'local', fingerprint: b.hex);
     ok(await inventory.registerWallet(bPublic));
     ok(await inventory.registerWallet(bLocal));
   });
@@ -60,7 +62,7 @@ void _suite() {
     expect(ok(await inventory.findWallet(bPublic.id)), isNotNull);
     expect(await inventory.readWallet(aLocal.id), isA<Err>());
     expect(ok(await inventory.referencedFingerprints()).map((f) => f.hex), [
-      'bbbbbbbb',
+      bLocal.secretFingerprint,
     ]);
     expect(
       ok(await inventory.listDescriptors()).map((d) => d.id),

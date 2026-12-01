@@ -56,7 +56,11 @@ void main() {
       var signals = 0;
       Future<Result<void, SecretFailure>> detach(String view) =>
           runInventorySession(
-            () => repo.detach(view: view, secret: secret),
+            () => repo.detach(
+              view: view,
+              secret: secret,
+              opened: const {'all', 'b'},
+            ),
             isCurrent: () => true,
             onCatalogueCommit: () => signals++,
           );
