@@ -29,6 +29,7 @@ final class _Catalog implements WalletCatalogPort {
 final class _Cleanups implements NativeCleanupPort {
   final List<NativeCleanup> owed = [];
   final List<NativeCleanup> completed = [];
+  bool failDone = false;
 
   @override
   Future<Result<List<NativeCleanup>, SyncFailure>> pending() async =>
@@ -36,6 +37,7 @@ final class _Cleanups implements NativeCleanupPort {
 
   @override
   Future<Result<void, SyncFailure>> done(NativeCleanup cleanup) async {
+    if (failDone) return const Err(SyncStorageFailure());
     owed.remove(cleanup);
     completed.add(cleanup);
     return const Ok(null);
@@ -316,6 +318,28 @@ void main() {
     _value(await runtime.initialize());
     expect(catalog.rows, contains(row.key.id));
     expect(cleanups.owed, isEmpty);
+    _value(await runtime.receive(row.key));
+  });
+
+  test('an outstanding cleanup that fails never fails an import of the same '
+      'wallet', () async {
+    final runtime = open();
+    addTearDown(runtime.close);
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    final removed = present(_value(await runtime.generation(row.key)));
+    catalog.rows.remove(row.key.id);
+    cleanups
+      ..owed.add((key: row.key, generation: removed))
+      ..failDone = true;
+    _value(await runtime.prepareCreate(row.key));
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    expect(
+      present(_value(await runtime.generation(row.key))),
+      greaterThan(removed),
+    );
+    expect(cleanups.owed, [(key: row.key, generation: removed)]);
     _value(await runtime.receive(row.key));
   });
 }
