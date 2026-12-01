@@ -30,9 +30,30 @@ final class _Cleanups implements NativeCleanupPort {
   final List<NativeCleanup> owed = [];
   final List<NativeCleanup> completed = [];
 
+  final Set<NativeCleanup> claimed = {};
+
   @override
   Future<Result<List<NativeCleanup>, SyncFailure>> pending() async =>
       Ok(List.of(owed));
+
+  @override
+  Future<Result<bool, SyncFailure>> claim(
+    NativeCleanup cleanup, {
+    required bool reclaim,
+  }) async {
+    if (!owed.contains(cleanup)) return const Ok(false);
+    if (claimed.contains(cleanup) && !reclaim) return const Ok(false);
+    claimed.add(cleanup);
+    return const Ok(true);
+  }
+
+  /// A registration of the wallet supersedes an unclaimed cleanup.
+  bool supersede(WalletKey key) {
+    final owedFor = owed.where((cleanup) => cleanup.key == key).toList();
+    if (owedFor.any(claimed.contains)) return false;
+    owed.removeWhere((cleanup) => cleanup.key == key);
+    return true;
+  }
 
   @override
   Future<Result<void, SyncFailure>> done(NativeCleanup cleanup) async {
@@ -202,6 +223,25 @@ void main() {
       expect(cleanups.owed, [broken], reason: 'kept for the next start');
     },
   );
+
+  test('a registration that superseded the cleanup keeps the incarnation the '
+      'late cleanup named', () async {
+    final runtime = open();
+    addTearDown(runtime.close);
+    catalog.rows[row.key.id] = row;
+    _value(await runtime.create(row.key));
+    final generation = present(_value(await runtime.generation(row.key)));
+    // An importer prepared while another view still held the row; that view
+    // then deleted the last row, owing a cleanup of this generation.
+    _value(await runtime.prepareCreate(row.key));
+    cleanups.owed.add((key: row.key, generation: generation));
+    // The importer registers before the cleanup runs, superseding it.
+    expect(cleanups.supersede(row.key), isTrue);
+    _value(await runtime.create(row.key));
+    _value(await runtime.delete(row.key, generation: generation));
+    expect(_value(await runtime.generation(row.key)), generation);
+    _value(await runtime.receive(row.key));
+  });
 }
 
 T present<T extends Object>(T? value) {
