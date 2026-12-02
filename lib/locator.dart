@@ -619,8 +619,8 @@ class AppLocator {
                 feeSat: transaction.feeSat,
                 vsize: transaction.vsize,
               ),
-          addressViewer: (address, style) =>
-              AddressViewer(address, style: style),
+          addressViewer: (address, {required style, required color}) =>
+              AddressViewer(address, style: style, color: color),
           orderSwapUnderReview: (orderSwap) =>
               OrderSwapUnderReviewCard(orderSwap: orderSwap),
         ),
@@ -655,7 +655,6 @@ class AppLocator {
         openHome: (context) => context.goNamed(WalletRoute.walletHome.name),
         openPayjoinSettings: (context) =>
             context.pushNamed(SettingsRoute.payjoinSettings.name),
-        successAnimation: AssetImage(Assets.animations.successTick.path),
         orderSwapUnderReview: (order) =>
             OrderSwapUnderReviewCard(orderSwap: order),
       ),
@@ -705,8 +704,6 @@ class AppLocator {
         receive: locator<Receive>(),
         labels: locator<Labels>(),
         transactions: locator<Transactions>(),
-        pollSettlement: (id, {required isActive}) =>
-            overviewSync().coordinator.pollWallet(id, isActive: isActive),
         scheduler: () => locator<SwapSyncPort>(),
         ark: () => locator.isRegistered<ArkTransferFacade>()
             ? locator<ArkTransferFacade>()
