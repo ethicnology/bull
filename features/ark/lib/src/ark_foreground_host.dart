@@ -10,13 +10,15 @@ import 'ui/ark_payment_scanner.dart';
 
 import 'package:secrets/storage.dart' show InstallationWideStores;
 import 'package:secrets/secrets.dart';
-import 'package:bull_ark/ark_setup.dart' show ArkPreferencesRepository;
+import 'package:bull_ark/ark_setup.dart'
+    show ArkPreferencesRepository, SharedPreferencesArkPreferencesRepository;
 import 'package:bull_ark/ark_ui_setup.dart';
 import 'package:bull_ark/bull_ark.dart'
     show
         ArkAccountsFacade,
         ArkFailure,
         ArkInstallationOffFailure,
+        ArkSeedAccounts,
         ArkServiceUnavailableFailure,
         ArkTransferFacade;
 import 'package:bull_logger/bull_logger.dart';
@@ -225,6 +227,14 @@ final class ArkForegroundHost {
           Ok(:final value) => value.feature.facade.listEnabledAccounts(network),
         };
       }),
+    );
+    locator.registerSingleton<ArkSeedAccounts>(
+      ArkSeedAccounts(
+        () => listEnabledArkParents(
+          locator,
+          preferences ?? SharedPreferencesArkPreferencesRepository(),
+        ),
+      ),
     );
     await host.prepare();
   }
