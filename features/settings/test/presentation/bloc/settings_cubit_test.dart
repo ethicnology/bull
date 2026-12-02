@@ -9,7 +9,8 @@ import 'package:screen_privacy/screen_privacy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
-import '../../support/installation_wide_stores.dart';
+import 'package:secrets/storage.dart' show InstallationWideStores;
+import 'package:settings/src/domain/usecases/check_installation_wide_stores_usecase.dart';
 
 class _MockGetSettingsUsecase extends Mock implements Preferences {}
 
@@ -120,9 +121,11 @@ void main() {
   late _MockSetExchangeTestnetBasicAuthUsecase setBasicAuth;
   late _MockSetShowPaymentAnimationsUsecase setShowPaymentAnimations;
   late _TestSettingsCubit cubit;
+  late StreamController<bool> storesChanges;
 
   setUp(() {
     changes = StreamController<PayjoinPolicy>.broadcast();
+    storesChanges = StreamController<bool>.broadcast();
     setPayjoinEnabled = _MockSetPayjoinEnabledUsecase();
     setBitcoinUnit = _MockSetBitcoinUnitUsecase();
     setScreenCapture = _MockSetScreenCaptureProtectionUsecase();
@@ -144,7 +147,9 @@ void main() {
       setThemeModeUsecase: _MockSetThemeModeUsecase(),
       revokeSpWalletUsecase: _MockRevokeSpWalletForSettingsUsecase(),
       checkSpWalletSetupUsecase: _MockCheckSpWalletSetupForSettingsUsecase(),
-      checkInstallationWideStoresUsecase: storesOnCheck,
+      checkInstallationWideStoresUsecase: CheckInstallationWideStoresUsecase(
+        _ChangingStores(storesChanges.stream),
+      ),
       setErrorReportingUsecase: _MockSetErrorReportingUsecase(),
       setScreenCaptureProtectionUsecase: setScreenCapture,
       loadExchangeTestnetBasicAuthUsecase: _loadBasicAuth(),
@@ -168,6 +173,18 @@ void main() {
   tearDown(() async {
     await cubit.close();
     await changes.close();
+    await storesChanges.close();
+  });
+
+  test('a credential change reported while Settings is open hides or shows '
+      'the installation-wide entries at once (R3)', () async {
+    storesChanges.add(false);
+    await pumpEventQueue();
+    expect(cubit.state.installationWideStoresOff, isFalse);
+
+    storesChanges.add(true);
+    await pumpEventQueue();
+    expect(cubit.state.installationWideStoresOff, isTrue);
   });
 
   group('Exchange testnet Basic Auth', () {
@@ -343,4 +360,14 @@ void main() {
       expect(cubit.state.failure, isNull);
     });
   });
+}
+
+final class _ChangingStores implements InstallationWideStores {
+  @override
+  final Stream<bool> changes;
+
+  _ChangingStores(this.changes);
+
+  @override
+  Future<bool> off() async => false;
 }
