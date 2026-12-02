@@ -9,4 +9,7 @@ class CheckInstallationWideStoresUsecase {
   const CheckInstallationWideStoresUsecase(this._installation);
 
   Future<bool> execute() => _installation.off();
+
+  /// The answer read again after each credential command.
+  Stream<bool> changes() => _installation.changes;
 }

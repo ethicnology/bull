@@ -66,6 +66,13 @@ class SettingsCubit extends Cubit<SettingsState> {
     required this._setPayjoinMinAmountUsecase,
     required this._setPayjoinExpireAfterSecUsecase,
   }) : super(const SettingsState()) {
+    // A PIN created while Settings is open hides the entries at once (R3).
+    _installationWideStoresSubscription = _checkInstallationWideStoresUsecase
+        .changes()
+        .listen((off) {
+          if (isClosed || state.installationWideStoresOff == off) return;
+          emit(state.copyWith(installationWideStoresOff: off));
+        });
     _payjoinPolicySubscription = _watchPayjoinPolicyUsecase.execute().listen((
       policy,
     ) {
@@ -99,10 +106,12 @@ class SettingsCubit extends Cubit<SettingsState> {
   final SetPayjoinMinAmountUsecase _setPayjoinMinAmountUsecase;
   final SetPayjoinExpireAfterSecUsecase _setPayjoinExpireAfterSecUsecase;
   late final StreamSubscription<PayjoinPolicy> _payjoinPolicySubscription;
+  late final StreamSubscription<bool> _installationWideStoresSubscription;
 
   @override
   Future<void> close() async {
     await _payjoinPolicySubscription.cancel();
+    await _installationWideStoresSubscription.cancel();
     return super.close();
   }
 
