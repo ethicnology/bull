@@ -127,15 +127,9 @@ abstract interface class SwapFeature implements SwapActivity {
   }) {
     final wallets = LoadSwapWalletsUsecase(inventory, sync, signerDevices);
     final limits = GetSwapLimitsAndFeesUsecase(swaps.boltz);
-    final liquidToBitcoin = CreateLiquidToBitcoinSwapUsecase(
-      swaps.boltz,
-      swaps.watcher,
-    );
-    final bitcoinToLiquid = CreateBitcoinToLiquidSwapUsecase(
-      swaps.boltz,
-      swaps.watcher,
-    );
-    final recordLockup = RecordSwapLockupUsecase(swaps.resolver, swaps.watcher);
+    final liquidToBitcoin = CreateLiquidToBitcoinSwapUsecase(swaps.boltz);
+    final bitcoinToLiquid = CreateBitcoinToLiquidSwapUsecase(swaps.boltz);
+    final recordLockup = RecordSwapLockupUsecase(swaps.resolver);
     final recordPending = RecordPendingSwapLockupUsecase(swaps.resolver);
     final dropPending = DropPendingSwapLockupUsecase(swaps.resolver);
     final boltzAutoswap = BoltzAutoswapProvider(
@@ -263,7 +257,7 @@ abstract interface class SwapFeature implements SwapActivity {
         RefreshPendingOrderSwapsUsecase(orders),
         ApplyCompletedOrderSwapLabelsUsecase(orders, transactions, labels),
       ),
-      RetryOngoingSwapsUsecase(swaps.watcher),
+      swaps.refresh,
       CreateReceiveOrderSwapUsecase(orders, addresses),
       OrderSwapWatcher(
         ScheduleOrderSwapRefreshUsecase(scheduler),
