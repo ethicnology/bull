@@ -13,13 +13,13 @@ class ExportLabelsUsecase {
   final LabelsRepositoryPort _labelRepository;
   final LabelsConverterPortRegistry _converterRegistry;
   final WalletFreezePort _walletFreeze;
-  final LabelsViewScope _view;
+  final LabelsViewScope _views;
 
   ExportLabelsUsecase({
     required this._labelRepository,
     required this._converterRegistry,
     required this._walletFreeze,
-    required this._view,
+    required this._views,
   });
 
   /// The serialized labels, ready to write to a file.
@@ -29,16 +29,25 @@ class ExportLabelsUsecase {
   @useResult
   Future<Result<String, LabelFailure>> call(LabelFormat format) async {
     try {
+      // One view captured before anything is read: a lock or a view switch
+      // before the file is delivered refuses the export.
+      final LabelsView view;
+      switch (await _views.current()) {
+        case Ok(:final value):
+          view = value;
+        case Err():
+          return const Err(LabelsExportFailure());
+      }
       final labels = await _labelRepository.fetchAll();
       // Freeze state is projected onto BIP329 `spendable` at the boundary — it is
       // not stored as a label. The global frozen set is wallet-attributed via the
-      // origin each row carries; only wallets the active view holds export theirs.
+      // origin each row carries; only wallets the view holds export theirs.
       final frozen = <({String walletId, String txId, int vout})>[];
       final held = <String, bool>{};
       for (final freeze in await _walletFreeze.getAllFrozen()) {
         var holds = held[freeze.walletId];
         if (holds == null) {
-          switch (await _view.holdsWallet(freeze.walletId)) {
+          switch (await view.holdsWallet(freeze.walletId)) {
             case Ok(:final value):
               holds = held[freeze.walletId] = value;
             case Err():
@@ -54,6 +63,7 @@ class ExportLabelsUsecase {
         labels: labels,
         frozen: frozen,
       );
+      if (!view.isCurrent) return const Err(LabelsExportFailure());
       return Ok(_getExportString(formattedLabels));
     } on Object catch (e, st) {
       // warning, not severe: the reason can quote the labels being exported.

@@ -160,7 +160,7 @@ class Labels {
           LabelFormat.bip329: converter,
         }),
         walletFreeze: freezes,
-        view: const WholeInstallationLabelsViewScope(),
+        views: const WholeInstallationLabelsViewScope(),
       ),
       importLabels: ImportLabelsUsecase(
         labelRepository: repository,
