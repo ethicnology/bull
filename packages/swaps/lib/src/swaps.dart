@@ -250,6 +250,7 @@ final class Swaps
       final watcher = SwapWatcher(
         store: engine,
         resolvers: {SwapProvider.boltz: engine},
+        providerUpdates: [engine.providerUpdates],
       );
       final switcher = SwapEngineSwitcher(
         settingsRepository: preferences,
