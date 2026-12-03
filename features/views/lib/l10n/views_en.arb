@@ -48,10 +48,6 @@
   "@viewInUseCannotDelete": {
     "description": "Refusal to delete the view in use"
   },
-  "viewHoldsSecretsCannotDelete": "This view holds a seed no other view holds. Move it to another view first.",
-  "@viewHoldsSecretsCannotDelete": {
-    "description": "Refusal to delete a view that is the only holder of a seed"
-  },
   "viewNameInvalid": "Enter a name of up to 64 characters.",
   "@viewNameInvalid": {
     "description": "Shown when a view name is empty or too long"

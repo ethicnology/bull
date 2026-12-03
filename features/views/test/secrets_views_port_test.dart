@@ -56,10 +56,6 @@ void main() {
     );
     expect(viewsFailureOf(const ViewInUseFailure()), isA<ViewsInUseFailure>());
     expect(
-      viewsFailureOf(const ViewHoldsSecretsFailure()),
-      isA<ViewsHoldsSecretsFailure>(),
-    );
-    expect(
       viewsFailureOf(const InvalidViewNameFailure()),
       isA<ViewsInvalidNameFailure>(),
     );
@@ -67,5 +63,19 @@ void main() {
       viewsFailureOf(const ViewNotOpenFailure()),
       isA<ViewsUnavailableFailure>(),
     );
+  });
+
+  test('a refusal that depends on another view holding a seed or a wallet '
+      'has no state of its own', () {
+    for (final failure in const <SecretFailure>[
+      ViewHoldsSecretsFailure(),
+      SharedWithOtherViewFailure(),
+    ]) {
+      expect(
+        viewsFailureOf(failure),
+        isA<ViewsUnexpectedFailure>(),
+        reason: '${failure.runtimeType}',
+      );
+    }
   });
 }

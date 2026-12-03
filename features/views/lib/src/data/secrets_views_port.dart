@@ -13,7 +13,6 @@ import 'package:secrets/secrets.dart'
         PinTooShortFailure,
         SecretFailure,
         UseSecretFailure,
-        ViewHoldsSecretsFailure,
         ViewInUseFailure,
         ViewNotOpenFailure;
 import 'package:secrets/storage.dart';
@@ -164,11 +163,12 @@ final class SecretsViewsPort implements ViewsPort {
 
 /// The failure the screens show for an inventory refusal. Every refusal of a
 /// proposed PIN becomes the same neutral failure; a storage fault stays a
-/// visible, generic one.
+/// visible, generic one. No failure tells whether another view holds a seed
+/// or a wallet: a refusal that depends on it, which the inventory still
+/// returns until deletion is deferred, reads as the generic failure.
 @visibleForTesting
 ViewsFailure viewsFailureOf(SecretFailure failure) => switch (failure) {
   LastViewFailure() => const ViewsLastViewFailure(),
-  ViewHoldsSecretsFailure() => const ViewsHoldsSecretsFailure(),
   ViewInUseFailure() => const ViewsInUseFailure(),
   InvalidViewNameFailure() => const ViewsInvalidNameFailure(),
   PinTooShortFailure() ||
