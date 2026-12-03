@@ -211,13 +211,31 @@ abstract interface class _PayjoinRuntimeContract {
   Future<Result<PayjoinReceiverSession, PayjoinFailure>> startReceiver(
     StartPayjoinReceiver request,
   );
-  Future<Result<PayjoinSession, PayjoinFailure>> broadcastOriginal(String id);
-  Future<Result<bool, PayjoinFailure>> canBroadcastOriginal(String id);
-  Future<Result<String?, PayjoinFailure>> visibleTransaction(String id);
-  Future<Result<PayjoinSession, PayjoinFailure>> retryProposal(String id);
-  Future<Result<void, PayjoinFailure>> cancel(String id);
+  Future<Result<PayjoinSession, PayjoinFailure>> broadcastOriginal(
+    String id, {
+    BitcoinNetwork? network,
+  });
+  Future<Result<bool, PayjoinFailure>> canBroadcastOriginal(
+    String id, {
+    BitcoinNetwork? network,
+  });
+  Future<Result<String?, PayjoinFailure>> visibleTransaction(
+    String id, {
+    BitcoinNetwork? network,
+  });
+  Future<Result<PayjoinSession, PayjoinFailure>> retryProposal(
+    String id, {
+    BitcoinNetwork? network,
+  });
+  Future<Result<void, PayjoinFailure>> cancel(
+    String id, {
+    BitcoinNetwork? network,
+  });
   Future<Result<void, PayjoinFailure>> disableAll();
-  Future<Result<PayjoinSession?, PayjoinFailure>> byId(String id);
+  Future<Result<PayjoinSession?, PayjoinFailure>> byId(
+    String id, {
+    BitcoinNetwork? network,
+  });
   Future<Result<List<PayjoinSession>, PayjoinFailure>> byTransactionId(
     String transactionId,
   );
@@ -238,6 +256,7 @@ abstract interface class _PayjoinRuntimeContract {
   Future<Result<PayjoinPolicy, PayjoinFailure>> setActionEnabled(
     PayjoinAction action, {
     required bool enabled,
+    Set<String>? settleWalletIds,
   });
   Future<Result<PayjoinPolicy, PayjoinFailure>> setMinimumAmount(Sats amount);
   Future<Result<PayjoinPolicy, PayjoinFailure>> setSessionLifetime(
@@ -506,10 +525,11 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
 
   @override
   Future<Result<PayjoinSession, PayjoinFailure>> broadcastOriginal(
-    String sessionId,
-  ) async {
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      final current = await _engine.getPayjoinById(sessionId);
+      final current = await _engine.getPayjoinById(sessionId, network: network);
       if (current == null) {
         return const Err(PayjoinSessionNotFoundFailure('Session not found'));
       }
@@ -524,10 +544,14 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
 
   @override
   Future<Result<PayjoinSession, PayjoinFailure>> retryProposal(
-    String id,
-  ) async {
+    String id, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      return (await _engine.retryProposal(id)).map(_toSession);
+      return (await _engine.retryProposal(
+        id,
+        network: network,
+      )).map(_toSession);
     } on PayjoinNetworkUnavailableException catch (error) {
       return Err(PayjoinUnavailableFailure(error.message));
     } catch (_) {
@@ -537,10 +561,13 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
 
   @override
   Future<Result<bool, PayjoinFailure>> canBroadcastOriginal(
-    String sessionId,
-  ) async {
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      return Ok(await _engine.canManuallyBroadcastOriginal(sessionId));
+      return Ok(
+        await _engine.canManuallyBroadcastOriginal(sessionId, network: network),
+      );
     } catch (_) {
       return const Err(
         PayjoinUnavailableFailure('Could not check fallback availability'),
@@ -550,10 +577,14 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
 
   @override
   Future<Result<String?, PayjoinFailure>> visibleTransaction(
-    String sessionId,
-  ) async {
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      return await _engine.visibleCompetingTransaction(sessionId);
+      return await _engine.visibleCompetingTransaction(
+        sessionId,
+        network: network,
+      );
     } catch (_) {
       return const Err(
         PayjoinUnavailableFailure('Could not check transaction visibility'),
@@ -562,9 +593,12 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
   }
 
   @override
-  Future<Result<void, PayjoinFailure>> cancel(String sessionId) async {
+  Future<Result<void, PayjoinFailure>> cancel(
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      await _engine.cancelReceiver(sessionId);
+      await _engine.cancelReceiver(sessionId, network: network);
       return const Ok(null);
     } catch (_) {
       return const Err(PayjoinInvalidSessionTransitionFailure('Cancel failed'));
@@ -584,9 +618,12 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
   }
 
   @override
-  Future<Result<PayjoinSession?, PayjoinFailure>> byId(String sessionId) async {
+  Future<Result<PayjoinSession?, PayjoinFailure>> byId(
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) async {
     try {
-      final value = await _engine.getPayjoinById(sessionId);
+      final value = await _engine.getPayjoinById(sessionId, network: network);
       return Ok(value == null ? null : _toSession(value));
     } catch (_) {
       return const Err(PayjoinStorageFailure('Session lookup failed'));
@@ -685,6 +722,7 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
   Future<Result<PayjoinPolicy, PayjoinFailure>> setActionEnabled(
     PayjoinAction action, {
     required bool enabled,
+    Set<String>? settleWalletIds,
   }) async {
     return _policyMutationLock.synchronized(() async {
       late final PayjoinPolicy saved;
@@ -700,7 +738,10 @@ final class _PayjoinRoles implements _PayjoinRuntimeContract {
           action == PayjoinAction.receive || action == PayjoinAction.buy;
       if (!enabled && gatesReceivers) {
         try {
-          await _engine.settleReceiversNotPermittedBy(saved);
+          await _engine.settleReceiversNotPermittedBy(
+            saved,
+            walletIds: settleWalletIds,
+          );
         } catch (_) {
           return const Err(
             PayjoinInvalidSessionTransitionFailure(
@@ -812,16 +853,22 @@ final class _SenderRole implements PayjoinSender {
   ) => _runtime.startSender(request);
 
   @override
-  Future<Result<PayjoinSession, PayjoinFailure>> broadcastOriginal(String id) =>
-      _runtime.broadcastOriginal(id);
+  Future<Result<PayjoinSession, PayjoinFailure>> broadcastOriginal(
+    String id, {
+    BitcoinNetwork? network,
+  }) => _runtime.broadcastOriginal(id, network: network);
 
   @override
-  Future<Result<PayjoinSession, PayjoinFailure>> retryProposal(String id) =>
-      _runtime.retryProposal(id);
+  Future<Result<PayjoinSession, PayjoinFailure>> retryProposal(
+    String id, {
+    BitcoinNetwork? network,
+  }) => _runtime.retryProposal(id, network: network);
 
   @override
-  Future<Result<bool, PayjoinFailure>> canBroadcastOriginal(String id) =>
-      _runtime.canBroadcastOriginal(id);
+  Future<Result<bool, PayjoinFailure>> canBroadcastOriginal(
+    String id, {
+    BitcoinNetwork? network,
+  }) => _runtime.canBroadcastOriginal(id, network: network);
 }
 
 final class _ReceiverRole implements PayjoinReceiver {
@@ -835,7 +882,10 @@ final class _ReceiverRole implements PayjoinReceiver {
   ) => _runtime.startReceiver(request);
 
   @override
-  Future<Result<void, PayjoinFailure>> cancel(String id) => _runtime.cancel(id);
+  Future<Result<void, PayjoinFailure>> cancel(
+    String id, {
+    BitcoinNetwork? network,
+  }) => _runtime.cancel(id, network: network);
 
   @override
   Future<Result<void, PayjoinFailure>> disableAll() => _runtime.disableAll();
@@ -847,8 +897,10 @@ final class _SessionsRole implements PayjoinSessions {
   const _SessionsRole(this._runtime);
 
   @override
-  Future<Result<PayjoinSession?, PayjoinFailure>> byId(String id) =>
-      _runtime.byId(id);
+  Future<Result<PayjoinSession?, PayjoinFailure>> byId(
+    String id, {
+    BitcoinNetwork? network,
+  }) => _runtime.byId(id, network: network);
 
   @override
   Future<Result<List<PayjoinSession>, PayjoinFailure>> byTransactionId(
@@ -873,8 +925,9 @@ final class _SessionsRole implements PayjoinSessions {
 
   @override
   Future<Result<String?, PayjoinFailure>> visibleTransaction(
-    String sessionId,
-  ) => _runtime.visibleTransaction(sessionId);
+    String sessionId, {
+    BitcoinNetwork? network,
+  }) => _runtime.visibleTransaction(sessionId, network: network);
 
   @override
   Future<Result<List<PayjoinInputReservation>, PayjoinFailure>>
@@ -897,7 +950,12 @@ final class _PolicyRole implements PayjoinPolicyAccess {
   Future<Result<PayjoinPolicy, PayjoinFailure>> setActionEnabled(
     PayjoinAction action, {
     required bool enabled,
-  }) => _runtime.setActionEnabled(action, enabled: enabled);
+    Set<String>? settleWalletIds,
+  }) => _runtime.setActionEnabled(
+    action,
+    enabled: enabled,
+    settleWalletIds: settleWalletIds,
+  );
 
   @override
   Future<Result<PayjoinPolicy, PayjoinFailure>> setMinimumAmount(Sats amount) =>
