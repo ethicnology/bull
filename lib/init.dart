@@ -9,6 +9,7 @@ import 'dart:io';
 
 import 'package:announcements/migration.dart';
 import 'package:announcements/setup.dart' show AnnouncementDismissals;
+import 'package:bb_mobile/view_scope_adapters.dart';
 import 'package:bb_mobile/storage_owner_manifest.dart';
 import 'package:bull_payjoin/migration.dart';
 import 'package:bull_recoverbull/migration.dart';
@@ -484,6 +485,7 @@ Future<void> _setupArkRegtestProfile() async {
   await ArkForegroundHost.setup(
     locator,
     inventory: locator<SecretsInventory>(),
+    notificationPolicy: viewNotificationPolicy,
     boardFunding: () => arkBoardFundingBinding(
       authority: locator<SqliteArkFundingReservations>(),
       runtime: locator<WalletNativeRuntime>(),

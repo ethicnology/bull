@@ -1,4 +1,5 @@
 import 'package:background_tasks/background_tasks.dart';
+import 'package:bb_mobile/view_scope_adapters.dart';
 import 'package:background_tasks/wallet_jobs.dart' show WalletPaymentObserver;
 import 'package:bull_ark/ark_wallet_setup.dart';
 import 'package:bull_recoverbull/storage.dart'
@@ -104,6 +105,7 @@ void registerNativeRuntime(
           );
           return PaymentNotifications.gateway(settings.language?.locale);
         },
+        viewNotificationPolicy,
       ),
       dispose: (store) => store.close(),
     );
