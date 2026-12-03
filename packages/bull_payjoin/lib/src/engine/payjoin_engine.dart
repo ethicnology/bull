@@ -1582,7 +1582,7 @@ class PayjoinRepositoryImpl implements PayjoinRepository {
     } finally {
       _manualProposalRetries.remove(ref);
     }
-    final current = await getPayjoinById(id);
+    final current = await getPayjoinById(id, network: ref.network);
     if (current == null) {
       return const Err(api.PayjoinSessionNotFoundFailure('Session not found'));
     }
