@@ -400,6 +400,7 @@ abstract final class SilentGraph {
         configRepository: locator<SpBackendConfigRepository>(),
         instances: locator<ResolveSpInstanceUsecase>(),
         scanSpWalletUsecase: locator<ScanSpWalletUsecase>(),
+        guard: locator<SpSessionGuard>(),
       ),
     );
     locator.registerFactory<UpdateSpBackendConfigUsecase>(

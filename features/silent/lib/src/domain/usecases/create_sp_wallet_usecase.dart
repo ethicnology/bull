@@ -6,6 +6,7 @@ import 'package:primitives/primitives.dart';
 import 'package:silent/src/domain/entities/sp_backend_config.dart';
 import 'package:silent/src/domain/entities/sp_instance.dart';
 import 'package:silent/src/domain/silent_failure.dart';
+import 'package:silent/src/domain/sp_session_guard.dart';
 import 'package:silent/src/domain/usecases/get_sp_secret_usecase.dart';
 import 'package:silent/src/domain/usecases/resolve_sp_instance_usecase.dart';
 import 'package:silent/src/domain/usecases/scan_sp_wallet_usecase.dart';
@@ -20,6 +21,10 @@ import 'package:secrets/secrets.dart' show Secret;
 /// There is one instance per installation. A view that does not hold its owner
 /// seed sees no instance, and its setup is refused with the generic create
 /// failure: the instance on disk is never replaced or cleaned up from there.
+///
+/// Runs under [SpSessionGuard], like every other account mutation, so two
+/// setups never both see "absent" and a failed one's rollback never removes
+/// the config of another.
 class CreateSpWalletUsecase {
   final GetSpSecretUsecase _getSpSecretUsecase;
   final Preferences _settingsRepository;
@@ -28,6 +33,7 @@ class CreateSpWalletUsecase {
   final SpBackendConfigRepository _configRepository;
   final ResolveSpInstanceUsecase _instances;
   final ScanSpWalletUsecase _scanSpWalletUsecase;
+  final SpSessionGuard _guard;
 
   CreateSpWalletUsecase({
     required this._getSpSecretUsecase,
@@ -37,12 +43,27 @@ class CreateSpWalletUsecase {
     required this._configRepository,
     required this._instances,
     required this._scanSpWalletUsecase,
+    required this._guard,
   });
 
   /// [scanFromNow] seeds the scan cursor at the current tip so the wallet skips
   /// its history. Leave it false to let the user pick a start height instead.
   @useResult
   Future<Result<void, SilentFailure>> execute({
+    required BitcoinNetwork network,
+    required String blindbitUrl,
+    required String electrumUrl,
+    required bool scanFromNow,
+  }) => _guard.exclusive(
+    () => _create(
+      network: network,
+      blindbitUrl: blindbitUrl,
+      electrumUrl: electrumUrl,
+      scanFromNow: scanFromNow,
+    ),
+  );
+
+  Future<Result<void, SilentFailure>> _create({
     required BitcoinNetwork network,
     required String blindbitUrl,
     required String electrumUrl,
