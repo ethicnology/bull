@@ -9,6 +9,7 @@ import 'package:bull_tor/tor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:secrets/secrets.dart' as custody;
 import 'package:secrets/testing.dart';
+import 'package:bull_recoverbull/src/data/whole_installation_view_scope.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -46,6 +47,7 @@ void main() {
         storage: recoverBullStorageForTesting(file.path),
         secrets: secrets,
         wallets: owners,
+        view: const WholeInstallationViewScope(),
         environment: owners,
         permission: owners,
         routes: routes,

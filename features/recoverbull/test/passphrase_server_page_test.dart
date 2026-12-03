@@ -37,6 +37,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:screen_privacy/screen_privacy.dart';
 import 'package:secrets/secrets.dart' as custody;
 import 'package:secrets/testing.dart';
+import 'package:bull_recoverbull/src/data/whole_installation_view_scope.dart';
 
 void main() {
   for (final changeServer in [false, true]) {
@@ -103,8 +104,16 @@ void main() {
           final files = _Files();
           final drive = _Drive();
           final complete = CompleteVaultUsecase(
-            TestVaultUsecase(vaults, wallets),
-            RestoreVaultUsecase(vaults, wallets),
+            TestVaultUsecase(
+              vaults,
+              wallets,
+              const WholeInstallationViewScope(),
+            ),
+            RestoreVaultUsecase(
+              vaults,
+              wallets,
+              const WholeInstallationViewScope(),
+            ),
             metadata,
             monitoring,
           );
@@ -115,7 +124,11 @@ void main() {
             OpenKeyServerUsecase(metadata, _Sessions(server)),
             fetch,
             CreateAndStoreVaultUsecase(
-              CreateVaultUsecase(vaults, wallets),
+              CreateVaultUsecase(
+                vaults,
+                wallets,
+                const WholeInstallationViewScope(),
+              ),
               SaveVaultUsecase(files, drive),
               metadata,
               monitoring,
@@ -131,10 +144,23 @@ void main() {
               ),
               (
                 pick: PickVaultUsecase(files),
-                list: ListDriveVaultsUsecase(drive),
-                select: ReadDriveVaultUsecase(drive),
-                delete: DeleteDriveVaultUsecase(drive),
-                export: ExportDriveVaultUsecase(files, drive),
+                list: ListDriveVaultsUsecase(
+                  drive,
+                  const WholeInstallationViewScope(),
+                ),
+                select: ReadDriveVaultUsecase(
+                  drive,
+                  const WholeInstallationViewScope(),
+                ),
+                delete: DeleteDriveVaultUsecase(
+                  drive,
+                  const WholeInstallationViewScope(),
+                ),
+                export: ExportDriveVaultUsecase(
+                  files,
+                  drive,
+                  const WholeInstallationViewScope(),
+                ),
               ),
               session,
               complete,

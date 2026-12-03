@@ -53,6 +53,7 @@ import 'package:secrets/secrets.dart';
 import '../secrets_derivation_vectors_test.dart' as vectors;
 
 import 'package:secrets/testing.dart' show unlockedSessionAuthority;
+import 'package:bull_recoverbull/src/data/whole_installation_view_scope.dart';
 
 T custodyValue<T>(Result<T, SecretFailure> result) => switch (result) {
   Ok(:final value) => value,
@@ -108,15 +109,29 @@ VaultFlowPresentation _vaultPresentation(
       ),
       (
         pick: PickVaultUsecase(files),
-        list: ListDriveVaultsUsecase(drive),
-        select: ReadDriveVaultUsecase(drive),
-        delete: DeleteDriveVaultUsecase(drive),
-        export: ExportDriveVaultUsecase(files, drive),
+        list: ListDriveVaultsUsecase(drive, const WholeInstallationViewScope()),
+        select: ReadDriveVaultUsecase(
+          drive,
+          const WholeInstallationViewScope(),
+        ),
+        delete: DeleteDriveVaultUsecase(
+          drive,
+          const WholeInstallationViewScope(),
+        ),
+        export: ExportDriveVaultUsecase(
+          files,
+          drive,
+          const WholeInstallationViewScope(),
+        ),
       ),
       null,
       CompleteVaultUsecase(
-        TestVaultUsecase(vaults, wallets),
-        RestoreVaultUsecase(vaults, wallets),
+        TestVaultUsecase(vaults, wallets, const WholeInstallationViewScope()),
+        RestoreVaultUsecase(
+          vaults,
+          wallets,
+          const WholeInstallationViewScope(),
+        ),
         null,
         null,
       ),

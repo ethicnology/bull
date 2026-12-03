@@ -17,6 +17,8 @@ import '../ui/widgets/recoverbull_widgets.dart' show ViewVaultKeyWarningSheet;
 import 'recoverbull_runtime.dart';
 
 import '../data/secrets_vault_repository.dart';
+import '../data/whole_installation_view_scope.dart';
+import '../domain/recoverbull_view_scope.dart';
 import '../domain/recoverbull_wallet_port.dart';
 import '../domain/usecases/create_vault_usecase.dart';
 import '../domain/usecases/restore_vault_usecase.dart';
@@ -31,6 +33,10 @@ final class RecoverBullFeature {
   final RecoverBullRuntime? _runtime;
 
   const RecoverBullFeature._(this.facade, [this._runtime]);
+
+  /// The backups visible to the active view.
+  // TODO(mirage): wire to the secrets ActiveViewScope in slice 2/3 integration.
+  static const RecoverBullViewScope _view = WholeInstallationViewScope();
 
   static const localizationsDelegates = <LocalizationsDelegate<dynamic>>[
     RecoverBullLocalizations.delegate,
@@ -51,6 +57,7 @@ final class RecoverBullFeature {
     final runtime = await RecoverBullRuntime.open(
       secrets: secrets,
       wallets: wallets,
+      view: _view,
       environment: environment,
       permission: permission,
       routes: routes,
@@ -60,9 +67,9 @@ final class RecoverBullFeature {
     final vaults = SecretsVaultRepository(secrets);
     return RecoverBullFeature._(
       RecoverBullFacade(
-        CreateVaultUsecase(vaults, wallets),
-        TestVaultUsecase(vaults, wallets),
-        RestoreVaultUsecase(vaults, wallets),
+        CreateVaultUsecase(vaults, wallets, _view),
+        TestVaultUsecase(vaults, wallets, _view),
+        RestoreVaultUsecase(vaults, wallets, _view),
         runtime.readStatus,
         runtime.coldStart,
         runtime.checkServer,
@@ -149,9 +156,9 @@ final class RecoverBullFeature {
     final vaults = SecretsVaultRepository(secrets);
     return RecoverBullFeature._(
       RecoverBullFacade(
-        CreateVaultUsecase(vaults, wallets),
-        TestVaultUsecase(vaults, wallets),
-        RestoreVaultUsecase(vaults, wallets),
+        CreateVaultUsecase(vaults, wallets, _view),
+        TestVaultUsecase(vaults, wallets, _view),
+        RestoreVaultUsecase(vaults, wallets, _view),
       ),
     );
   }
