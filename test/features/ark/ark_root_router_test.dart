@@ -348,6 +348,7 @@ void main() {
             scratchDirectory: () async => directory.path,
           ),
           readDefaultFingerprint: (_) async => const Ok(null),
+          viewScope: const SilentUnscopedView(),
           readRouteAccess: (_) =>
               (environment: null, isSuperuser: false, isDevModeEnabled: false),
           walletHomePath: '/wallet-home',
