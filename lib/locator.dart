@@ -653,6 +653,7 @@ class AppLocator {
         swaps: locator<Swaps>(),
         orders: locator<OrderSwaps>(),
         inventory: inventory,
+        session: inventory.foregroundSession,
         sync: locator<WalletNativeRuntime>(),
         synchronize: (key) => locator<ForegroundWalletSynchronization>()
             .executeKey(key, locator<WalletCatalogPort>()),
