@@ -48,6 +48,7 @@ class CreateSpWalletUsecase {
     required String electrumUrl,
     required bool scanFromNow,
   }) async {
+    final generation = _configRepository.setUpGeneration;
     // Outer boundary: any Exception from the settings/secret/sentinel/save reads
     // becomes an Err so execute() is total.
     try {
@@ -200,7 +201,10 @@ class CreateSpWalletUsecase {
       if (await _checkActive(network) case final Err<void, SilentFailure> err) {
         return err;
       }
-      _configRepository.setIsSetUpNow(isSetUp: true);
+      // A view change while creating leaves the cache to the next check.
+      if (_configRepository.setUpGeneration == generation) {
+        _configRepository.setIsSetUpNow(isSetUp: true);
+      }
       return const Ok(null);
     } on Exception catch (_) {
       // Fixed text: this block opens the account from the secret, so the
