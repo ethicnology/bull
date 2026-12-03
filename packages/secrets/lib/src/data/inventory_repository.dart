@@ -424,13 +424,14 @@ final class InventoryRepository {
 
   Future<Result<List<RegisteredWalletDescriptor>, SecretFailure>> descriptors({
     String? foregroundView,
+    bool installationWide = false,
   }) => boundary(() async {
     final rows = await _database
         .customSelect(
           '''
       SELECT w.id, w.network, w.external_descriptor, w.internal_descriptor
       FROM wallets w
-      WHERE EXISTS (
+      WHERE ? OR EXISTS (
         SELECT 1 FROM view_members m JOIN views v ON v.id = m.view_id
         WHERE (v.id = ? OR (? IS NULL AND v.background_enabled = 1))
           AND m.member = CASE WHEN w.secret_fingerprint IS NULL
@@ -438,7 +439,11 @@ final class InventoryRepository {
       )
       ORDER BY w.id
       ''',
-          variables: [Variable(foregroundView), Variable(foregroundView)],
+          variables: [
+            Variable(installationWide),
+            Variable(foregroundView),
+            Variable(foregroundView),
+          ],
           readsFrom: {
             _database.wallets,
             _database.views,

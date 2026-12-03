@@ -150,6 +150,7 @@ final class Swaps
     required Future<Fingerprint?> Function(NetworkEnv)
     defaultBitcoinFingerprint,
     required NewAddressFor newAddressFor,
+    required NewAddressFor recoveryAddressFor,
     required Future<SwapWalletTx?> Function(String, {required String walletId})
     walletTx,
     required Future<List<SwapWalletTx>> Function(String, {bool sync}) walletTxs,
@@ -202,6 +203,7 @@ final class Swaps
           electrum: electrumRunner,
           lockupChain: lockup,
           newAddressFor: newAddressFor,
+          recoveryAddressFor: recoveryAddressFor,
           walletTx: walletTx,
           walletTxs: walletTxs,
           fastestFee:
@@ -346,7 +348,8 @@ final class Swaps
   /// open view; a switch since then refuses the operation.
   Future<Result<void, SwapsFailure>> _stillOpen(SwapViewFilter view) async =>
       switch (await _views.current()) {
-        Ok(:final value) when value.id == view.viewId => const Ok(null),
+        Ok(:final value) when view.isCurrent && value.id == view.viewId =>
+          const Ok(null),
         Ok() => const Err(SwapsStorageFailure('the open view changed')),
         Err(:final failure) => Err(failure),
       };
