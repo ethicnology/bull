@@ -69,7 +69,7 @@ final class FakeSwapStore implements SwapStore {
       throw UnimplementedError('get is not part of wallet deletion');
 
   @override
-  Stream<Swap> watch(String swapId) =>
+  Stream<Result<Swap, SwapsFailure>> watch(String swapId) =>
       throw UnimplementedError('watch is not part of wallet deletion');
 
   @override
