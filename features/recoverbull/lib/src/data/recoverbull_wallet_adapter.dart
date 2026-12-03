@@ -6,6 +6,7 @@ import 'package:secrets/secrets.dart';
 
 import '../domain/entities/vault_context.dart';
 import '../domain/recoverbull_failure.dart';
+import '../domain/recoverbull_view_scope.dart';
 import '../domain/recoverbull_wallet_port.dart';
 
 final class RecoverBullWalletAdapter implements RecoverBullWalletPort {
@@ -99,6 +100,7 @@ final class RecoverBullWalletAdapter implements RecoverBullWalletPort {
   @override
   Future<Result<VaultContext, RecoverBullFailure>> restoreDefaults(
     VaultContext requested,
+    RecoverBullView view,
   ) async {
     try {
       if (requested.network == BitcoinNetwork.signet) {
@@ -122,6 +124,9 @@ final class RecoverBullWalletAdapter implements RecoverBullWalletPort {
           if (!await _stillSelected(settings.environment)) {
             return const Err(VaultContextChangedFailure());
           }
+          // The wallets land in the view open now: provision only while it
+          // is still the view the restore began in.
+          if (!view.isCurrent) return const Err(VaultContextChangedFailure());
           return await _restoreDefaults(value, requested.network);
       }
     } on Exception {
