@@ -126,6 +126,8 @@ final class RecoverBullWalletAdapter implements RecoverBullWalletPort {
           }
           // The wallets land in the view open now: provision only while it
           // is still the view the restore began in.
+          // TODO(mirage): pass the captured session token to provisioning so
+          // the custody write refuses a switch inside its own transaction.
           if (!view.isCurrent) return const Err(VaultContextChangedFailure());
           return await _restoreDefaults(value, requested.network);
       }
